@@ -1,5 +1,6 @@
 import type {
   BindingType,
+  EarningsSummary,
   OwnerAccount,
   PaperSize,
   PrintColor,
@@ -251,6 +252,34 @@ export async function fetchOwnerOrders(ownerToken: string): Promise<PrintOrder[]
   }
   const data = (await response.json()) as { orders: PrintOrder[] };
   return data.orders;
+}
+
+export async function fetchOwnerEarnings(ownerToken: string): Promise<EarningsSummary> {
+  const response = await fetch('/api/owner/earnings', {
+    headers: ownerHeaders(ownerToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not load earnings summary.'));
+  }
+  const data = (await response.json()) as { earnings: EarningsSummary };
+  return data.earnings;
+}
+
+export async function resetWeeklyDataApi(
+  ownerToken: string
+): Promise<{ deletedOrders: number; deletedFiles: number; earnings: EarningsSummary }> {
+  const response = await fetch('/api/owner/reset-week', {
+    method: 'POST',
+    headers: ownerHeaders(ownerToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not reset weekly data.'));
+  }
+  return (await response.json()) as {
+    deletedOrders: number;
+    deletedFiles: number;
+    earnings: EarningsSummary;
+  };
 }
 
 export async function advanceOrderApi(

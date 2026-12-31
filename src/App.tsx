@@ -13,10 +13,12 @@ import {
   createOrderApi,
   fetchActiveQueueCount,
   fetchOrderStatusByToken,
+  fetchOwnerEarnings,
   fetchOwnerOrders,
   fetchShopState,
   logoutOwnerAccount,
   regenerateQrApi,
+  resetWeeklyDataApi,
   saveRateCardApi,
   toggleCounterApi,
   updateOwnerProfileApi,
@@ -24,6 +26,7 @@ import {
 import { signOutGoogle } from './lib/googleAuth';
 import { createInitialState } from './lib/store';
 import type {
+  EarningsSummary,
   OwnerAccount,
   PrintOrder,
   RateCard,
@@ -67,6 +70,7 @@ export default function App() {
 
   // Separate data slices: owner sees all orders; customers only track orders placed in this session
   const [ownerOrders, setOwnerOrders] = useState<PrintOrder[]>([]);
+  const [earnings, setEarnings] = useState<EarningsSummary | null>(null);
   const [placedOrders, setPlacedOrders] = useState<PrintOrder[]>([]);
 
   const [activeView, setActiveView] = useState<ActiveView>(initialRoute.view);
@@ -96,14 +100,19 @@ export default function App() {
   const syncOwnerOrders = useCallback(async () => {
     if (!ownerToken) return;
     try {
-      const list = await fetchOwnerOrders(ownerToken);
+      const [list, earningsData] = await Promise.all([
+        fetchOwnerOrders(ownerToken),
+        fetchOwnerEarnings(ownerToken),
+      ]);
       setOwnerOrders(list);
+      setEarnings(earningsData);
       setActiveQueueCount(list.filter((o) => o.status !== 'completed').length);
     } catch {
       // Session expired or invalid -> prompt owner sign-in again
       setOwnerToken(null);
       setCurrentOwner(null);
       setOwnerOrders([]);
+      setEarnings(null);
     }
   }, [ownerToken]);
 
@@ -192,6 +201,7 @@ export default function App() {
     setOwnerToken(null);
     setCurrentOwner(null);
     setOwnerOrders([]);
+    setEarnings(null);
   }, [ownerToken]);
 
   const handlePlaceOrder = useCallback(
@@ -272,6 +282,19 @@ export default function App() {
     [ownerToken]
   );
 
+  const handleResetWeek = useCallback(async (): Promise<{
+    deletedOrders: number;
+    deletedFiles: number;
+  }> => {
+    if (!ownerToken) {
+      throw new Error('Owner sign-in required.');
+    }
+    const res = await resetWeeklyDataApi(ownerToken);
+    setEarnings(res.earnings);
+    await syncOwnerOrders();
+    return { deletedOrders: res.deletedOrders, deletedFiles: res.deletedFiles };
+  }, [ownerToken, syncOwnerOrders]);
+
   if (activeView === 'landing') {
     return (
       <LandingPageView
@@ -287,11 +310,13 @@ export default function App() {
         owner={currentOwner}
         ownerToken={ownerToken}
         orders={ownerOrders}
+        earnings={earnings}
         rateCard={rateCard}
         shop={shop}
         onAdvanceOrder={(id) => void handleAdvanceOrder(id)}
         onSaveRateCard={(rc) => void handleSaveRateCard(rc)}
         onSaveProfile={handleSaveProfile}
+        onResetWeek={handleResetWeek}
         onToggleCounterOpen={() => void handleToggleCounterOpen()}
         onRegenerateQr={() => void handleRegenerateQr()}
         onOpenCustomerOrder={(code) => navigateTo('customer', code ?? shop.qrCode)}

@@ -57,11 +57,15 @@ CREATE TABLE IF NOT EXISTS quickcopy.shop_settings (
   qr_code           VARCHAR(32)  NOT NULL DEFAULT 'XRX-MAIN',
   qr_version        INTEGER      NOT NULL DEFAULT 1 CHECK (qr_version >= 1),
   counter_open      BOOLEAN      NOT NULL DEFAULT TRUE,
-  token_prefix      VARCHAR(10)  NOT NULL DEFAULT 'XRX',
-  reset_token_daily BOOLEAN      NOT NULL DEFAULT FALSE,
-  shop_timezone     VARCHAR(64)  NOT NULL DEFAULT 'Asia/Kolkata',
-  updated_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+  token_prefix          VARCHAR(10)  NOT NULL DEFAULT 'XRX',
+  reset_token_daily     BOOLEAN      NOT NULL DEFAULT FALSE,
+  shop_timezone         VARCHAR(64)  NOT NULL DEFAULT 'Asia/Kolkata',
+  last_weekly_reset_key VARCHAR(16)  NOT NULL DEFAULT '',
+  updated_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE quickcopy.shop_settings
+  ADD COLUMN IF NOT EXISTS last_weekly_reset_key VARCHAR(16) NOT NULL DEFAULT '';
 
 INSERT INTO quickcopy.shop_settings (id)
 VALUES (1)
@@ -141,11 +145,15 @@ CREATE TABLE IF NOT EXISTS quickcopy.orders (
                                    CHECK (status IN ('pending', 'printing', 'ready', 'completed')),
   created_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
   paid_at           TIMESTAMPTZ    NULL,
+  file_deleted_at   TIMESTAMPTZ    NULL,
   payment_method    VARCHAR(16)    NULL CHECK (payment_method IS NULL OR payment_method IN ('Cash', 'UPI')),
   updated_at        TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
 
   CONSTRAINT uq_quickcopy_orders_date_token UNIQUE (business_date, token)
 );
+
+ALTER TABLE quickcopy.orders
+  ADD COLUMN IF NOT EXISTS file_deleted_at TIMESTAMPTZ NULL;
 
 CREATE INDEX IF NOT EXISTS idx_quickcopy_orders_status
   ON quickcopy.orders (status);

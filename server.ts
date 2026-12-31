@@ -6,10 +6,14 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { createServer as createViteServer } from 'vite';
 import {
   calculateAuthoritativeOrderCost,
+  checkAndRunWeeklyReset,
   filesDb,
+  getEarningsSummary,
   initDatabase,
   ordersDb,
   ownersDb,
+  purgeExpiredPaidFiles,
+  resetCompletedOrdersData,
   sessionsDb,
   shopDb,
   type BindingType,
@@ -202,8 +206,37 @@ function wrapAsync(
   };
 }
 
+async function runMaintenanceJobs(): Promise<void> {
+  try {
+    const deletedCount = await purgeExpiredPaidFiles();
+    if (deletedCount > 0) {
+      console.log(`Purged ${deletedCount} expired paid file(s) (5-min retention).`);
+    }
+    const weekly = await checkAndRunWeeklyReset();
+    if (weekly.didReset) {
+      console.log(
+        `Weekly reset completed: removed ${weekly.deletedOrders} completed order(s) and ${weekly.deletedFiles} file(s).`
+      );
+    }
+  } catch (err) {
+    console.error('Maintenance job error:', err);
+  }
+}
+
 async function startServer(): Promise<void> {
   await initDatabase();
+  await runMaintenanceJobs();
+
+  // Check every 30s for paid orders past 5-minute file retention and weekly rollovers
+  let maintenanceRunning = false;
+  const maintenanceTimer = setInterval(() => {
+    if (maintenanceRunning) return;
+    maintenanceRunning = true;
+    void runMaintenanceJobs().finally(() => {
+      maintenanceRunning = false;
+    });
+  }, 30_000);
+  maintenanceTimer.unref?.();
 
   const app = express();
   app.disable('x-powered-by');
@@ -526,8 +559,32 @@ async function startServer(): Promise<void> {
     '/api/owner/orders',
     requireOwner,
     wrapAsync(async (_req, res) => {
+      await purgeExpiredPaidFiles();
       const orders = await ordersDb.getAll();
       res.json({ orders });
+    })
+  );
+
+  app.get(
+    '/api/owner/earnings',
+    requireOwner,
+    wrapAsync(async (_req, res) => {
+      const earnings = await getEarningsSummary();
+      res.json({ earnings });
+    })
+  );
+
+  app.post(
+    '/api/owner/reset-week',
+    requireOwner,
+    wrapAsync(async (_req, res) => {
+      const result = await resetCompletedOrdersData();
+      const earnings = await getEarningsSummary();
+      res.json({
+        deletedOrders: result.deletedOrders,
+        deletedFiles: result.deletedFiles,
+        earnings,
+      });
     })
   );
 

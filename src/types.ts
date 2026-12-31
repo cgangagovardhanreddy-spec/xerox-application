@@ -45,7 +45,29 @@ export interface PrintOrder {
   status: OrderStatus;
   createdAt: string;
   paidAt?: string;
+  fileDeletedAt?: string;
   paymentMethod?: 'Cash' | 'UPI';
+}
+
+export interface DailyEarningsRow {
+  date: string;
+  label: string;
+  ordersCount: number;
+  paidCount: number;
+  revenue: number;
+}
+
+export interface EarningsSummary {
+  weekStart: string;
+  weekEnd: string;
+  todayOrders: number;
+  todayPaidOrders: number;
+  todayRevenue: number;
+  weekOrders: number;
+  weekPaidOrders: number;
+  weekRevenue: number;
+  dailyBreakdown: DailyEarningsRow[];
+  lastWeeklyResetKey: string;
 }
 
 export interface ShopSettings {

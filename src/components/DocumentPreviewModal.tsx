@@ -240,9 +240,11 @@ export function DocumentPreviewModal({
                 </span>
               </div>
               <p className="font-body text-body-md text-light-on-surface-variant">
-                {order.fileId
-                  ? 'This file type cannot be previewed inline. Use Download PDF or Print to save it directly to your laptop.'
-                  : 'No uploaded file is attached to this order.'}
+                {order.fileDeletedAt
+                  ? 'This uploaded file was permanently deleted 5 minutes after payment. Customer details and payment total are preserved.'
+                  : order.fileId
+                    ? 'This file type cannot be previewed inline. Use Download PDF or Print to save it directly to your laptop.'
+                    : 'No uploaded file is attached to this order.'}
               </p>
               <dl className="grid grid-cols-2 gap-gutter-sm pt-gutter-xs font-body text-body-md">
                 <div>

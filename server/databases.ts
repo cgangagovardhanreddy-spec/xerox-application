@@ -64,7 +64,29 @@ export interface PrintOrder {
   status: OrderStatus;
   createdAt: string;
   paidAt?: string;
+  fileDeletedAt?: string;
   paymentMethod?: 'Cash' | 'UPI';
+}
+
+export interface DailyEarningsRow {
+  date: string;
+  label: string;
+  ordersCount: number;
+  paidCount: number;
+  revenue: number;
+}
+
+export interface EarningsSummary {
+  weekStart: string;
+  weekEnd: string;
+  todayOrders: number;
+  todayPaidOrders: number;
+  todayRevenue: number;
+  weekOrders: number;
+  weekPaidOrders: number;
+  weekRevenue: number;
+  dailyBreakdown: DailyEarningsRow[];
+  lastWeeklyResetKey: string;
 }
 
 export interface StoredFileMeta {
@@ -193,6 +215,9 @@ function mapOrderRow(row: Record<string, unknown>): PrintOrder {
     createdAt: new Date(row.created_at as string | Date).toISOString(),
     paidAt: row.paid_at
       ? new Date(row.paid_at as string | Date).toISOString()
+      : undefined,
+    fileDeletedAt: row.file_deleted_at
+      ? new Date(row.file_deleted_at as string | Date).toISOString()
       : undefined,
     paymentMethod: row.payment_method
       ? (row.payment_method as 'Cash' | 'UPI')
@@ -612,7 +637,321 @@ export const filesDb = {
     }
     return resolvedPath;
   },
+
+  deleteStoredBinary(storedName: string): void {
+    const safeBase = path.basename(storedName);
+    const resolvedPath = path.resolve(FILES_STORAGE_DIR, safeBase);
+    if (!resolvedPath.startsWith(FILES_STORAGE_DIR + path.sep)) {
+      return;
+    }
+    fs.rmSync(resolvedPath, { force: true });
+  },
 };
+
+// ---------------------------------------------------------------------------
+// 6. Retention & Earnings Utilities (5-min file purge + daily/weekly tracking)
+// ---------------------------------------------------------------------------
+const FILE_RETENTION_MINUTES = 5;
+
+function getShopTimezoneDate(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value ?? '1970';
+  const m = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const d = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${y}-${m}-${d}`;
+}
+
+function getMondayKey(dateStr: string): string {
+  const dt = new Date(`${dateStr}T00:00:00Z`);
+  const day = dt.getUTCDay(); // 0=Sun, 1=Mon, ...
+  const diff = day === 0 ? -6 : 1 - day;
+  dt.setUTCDate(dt.getUTCDate() + diff);
+  return dt.toISOString().slice(0, 10);
+}
+
+function addDays(dateStr: string, days: number): string {
+  const dt = new Date(`${dateStr}T00:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+function formatDayLabel(dateStr: string): string {
+  const dt = new Date(`${dateStr}T00:00:00Z`);
+  return dt.toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: '2-digit',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+}
+
+/**
+ * Permanently deletes uploaded files (both DB row and disk binary, zero backup)
+ * 5 minutes after an order is marked Paid at Counter (status = 'completed'),
+ * while keeping customer name, phone number, order specs, and amount paid.
+ */
+export async function purgeExpiredPaidFiles(): Promise<number> {
+  const client = await pool.connect();
+  const storedNamesToDelete: string[] = [];
+
+  try {
+    await client.query('BEGIN');
+
+    const expiredRes = await client.query(
+      `SELECT o.id AS order_id, o.file_id, f.stored_name
+         FROM quickcopy.orders AS o
+         LEFT JOIN quickcopy.uploaded_files AS f ON f.id = o.file_id
+        WHERE o.status = 'completed'
+          AND o.paid_at IS NOT NULL
+          AND o.paid_at <= NOW() - ($1::INTEGER * INTERVAL '1 minute')
+          AND (o.file_id IS NOT NULL OR o.file_deleted_at IS NULL)
+        FOR UPDATE OF o`,
+      [FILE_RETENTION_MINUTES]
+    );
+
+    if (expiredRes.rows.length === 0) {
+      await client.query('COMMIT');
+      return 0;
+    }
+
+    const orderIds = expiredRes.rows.map((r) => String(r.order_id));
+    const fileIds = expiredRes.rows
+      .map((r) => (r.file_id ? String(r.file_id) : null))
+      .filter((id): id is string => Boolean(id));
+
+    for (const row of expiredRes.rows) {
+      if (row.stored_name) {
+        storedNamesToDelete.push(String(row.stored_name));
+      }
+    }
+
+    // Detach file_id first (FK ON DELETE RESTRICT) and mark file_deleted_at
+    await client.query(
+      `UPDATE quickcopy.orders
+          SET file_id = NULL,
+              file_deleted_at = COALESCE(file_deleted_at, NOW())
+        WHERE id = ANY($1::TEXT[])`,
+      [orderIds]
+    );
+
+    // Permanently remove file metadata rows from PostgreSQL
+    if (fileIds.length > 0) {
+      await client.query(
+        'DELETE FROM quickcopy.uploaded_files WHERE id = ANY($1::TEXT[])',
+        [fileIds]
+      );
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  // Permanently remove binary files from disk (no backup)
+  for (const storedName of storedNamesToDelete) {
+    filesDb.deleteStoredBinary(storedName);
+  }
+
+  return storedNamesToDelete.length;
+}
+
+/**
+ * Deletes completed orders and their files for a clean weekly reset.
+ * When onlyBeforeWeekStart is provided, only orders prior to that Monday are purged.
+ * Active (pending / printing / ready) orders are always kept safe.
+ */
+export async function resetCompletedOrdersData(options?: {
+  onlyBeforeWeekStart?: string;
+  setWeekResetKey?: string;
+}): Promise<{ deletedOrders: number; deletedFiles: number }> {
+  const client = await pool.connect();
+  const storedNamesToDelete: string[] = [];
+  let deletedOrders = 0;
+
+  try {
+    await client.query('BEGIN');
+
+    const params: unknown[] = [];
+    let whereClause = "WHERE o.status = 'completed'";
+    if (options?.onlyBeforeWeekStart) {
+      params.push(options.onlyBeforeWeekStart);
+      whereClause += ` AND o.business_date < $${params.length}::DATE`;
+    }
+
+    const targetRes = await client.query(
+      `SELECT o.id AS order_id, o.file_id, f.stored_name
+         FROM quickcopy.orders AS o
+         LEFT JOIN quickcopy.uploaded_files AS f ON f.id = o.file_id
+        ${whereClause}
+        FOR UPDATE OF o`,
+      params
+    );
+
+    const orderIds = targetRes.rows.map((r) => String(r.order_id));
+    const fileIds = targetRes.rows
+      .map((r) => (r.file_id ? String(r.file_id) : null))
+      .filter((id): id is string => Boolean(id));
+
+    for (const row of targetRes.rows) {
+      if (row.stored_name) {
+        storedNamesToDelete.push(String(row.stored_name));
+      }
+    }
+
+    if (orderIds.length > 0) {
+      const delOrdersRes = await client.query(
+        'DELETE FROM quickcopy.orders WHERE id = ANY($1::TEXT[])',
+        [orderIds]
+      );
+      deletedOrders = delOrdersRes.rowCount ?? 0;
+    }
+
+    if (fileIds.length > 0) {
+      await client.query(
+        'DELETE FROM quickcopy.uploaded_files WHERE id = ANY($1::TEXT[])',
+        [fileIds]
+      );
+    }
+
+    if (options?.setWeekResetKey) {
+      await client.query(
+        'UPDATE quickcopy.shop_settings SET last_weekly_reset_key = $1 WHERE id = 1',
+        [options.setWeekResetKey]
+      );
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  for (const storedName of storedNamesToDelete) {
+    filesDb.deleteStoredBinary(storedName);
+  }
+
+  return { deletedOrders, deletedFiles: storedNamesToDelete.length };
+}
+
+/**
+ * Automatically resets previous weeks' completed order history once each new week
+ * (Monday 00:00 in the shop's timezone) begins.
+ */
+export async function checkAndRunWeeklyReset(): Promise<{
+  didReset: boolean;
+  deletedOrders: number;
+  deletedFiles: number;
+}> {
+  const cfgRes = await pool.query(
+    'SELECT shop_timezone, last_weekly_reset_key FROM quickcopy.shop_settings WHERE id = 1'
+  );
+  const cfg = cfgRes.rows[0];
+  const tz = String(cfg?.shop_timezone || 'Asia/Kolkata');
+  const lastKey = String(cfg?.last_weekly_reset_key || '');
+  const todayStr = getShopTimezoneDate(new Date(), tz);
+  const currentWeekStart = getMondayKey(todayStr);
+
+  if (!lastKey) {
+    await pool.query(
+      'UPDATE quickcopy.shop_settings SET last_weekly_reset_key = $1 WHERE id = 1',
+      [currentWeekStart]
+    );
+    return { didReset: false, deletedOrders: 0, deletedFiles: 0 };
+  }
+
+  if (lastKey === currentWeekStart) {
+    return { didReset: false, deletedOrders: 0, deletedFiles: 0 };
+  }
+
+  const result = await resetCompletedOrdersData({
+    onlyBeforeWeekStart: currentWeekStart,
+    setWeekResetKey: currentWeekStart,
+  });
+  return { didReset: true, ...result };
+}
+
+export async function getEarningsSummary(): Promise<EarningsSummary> {
+  const cfgRes = await pool.query(
+    'SELECT shop_timezone, last_weekly_reset_key FROM quickcopy.shop_settings WHERE id = 1'
+  );
+  const cfg = cfgRes.rows[0];
+  const tz = String(cfg?.shop_timezone || 'Asia/Kolkata');
+  const lastWeeklyResetKey = String(cfg?.last_weekly_reset_key || '');
+
+  const todayStr = getShopTimezoneDate(new Date(), tz);
+  const weekStart = getMondayKey(todayStr);
+  const weekEnd = addDays(weekStart, 6);
+
+  const res = await pool.query(
+    `SELECT business_date::TEXT AS date,
+            COUNT(*)::INTEGER AS orders_count,
+            COUNT(*) FILTER (WHERE status = 'completed')::INTEGER AS paid_count,
+            COALESCE(SUM(total_cost) FILTER (WHERE status = 'completed'), 0)::NUMERIC AS revenue
+       FROM quickcopy.orders
+      WHERE business_date >= $1::DATE
+        AND business_date <= $2::DATE
+      GROUP BY business_date
+      ORDER BY business_date ASC`,
+    [weekStart, weekEnd]
+  );
+
+  const byDate = new Map<
+    string,
+    { ordersCount: number; paidCount: number; revenue: number }
+  >();
+  for (const row of res.rows) {
+    byDate.set(String(row.date), {
+      ordersCount: Number(row.orders_count),
+      paidCount: Number(row.paid_count),
+      revenue: Math.round(Number(row.revenue) * 100) / 100,
+    });
+  }
+
+  const dailyBreakdown: DailyEarningsRow[] = [];
+  let weekOrders = 0;
+  let weekPaidOrders = 0;
+  let weekRevenue = 0;
+
+  for (let i = 0; i < 7; i += 1) {
+    const date = addDays(weekStart, i);
+    const stats = byDate.get(date) ?? { ordersCount: 0, paidCount: 0, revenue: 0 };
+    weekOrders += stats.ordersCount;
+    weekPaidOrders += stats.paidCount;
+    weekRevenue = Math.round((weekRevenue + stats.revenue) * 100) / 100;
+    dailyBreakdown.push({
+      date,
+      label: formatDayLabel(date),
+      ordersCount: stats.ordersCount,
+      paidCount: stats.paidCount,
+      revenue: stats.revenue,
+    });
+  }
+
+  const todayStats = byDate.get(todayStr) ?? { ordersCount: 0, paidCount: 0, revenue: 0 };
+
+  return {
+    weekStart,
+    weekEnd,
+    todayOrders: todayStats.ordersCount,
+    todayPaidOrders: todayStats.paidCount,
+    todayRevenue: todayStats.revenue,
+    weekOrders,
+    weekPaidOrders,
+    weekRevenue,
+    dailyBreakdown,
+    lastWeeklyResetKey,
+  };
+}
 
 export function calculateAuthoritativeOrderCost(
   params: {
