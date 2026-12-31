@@ -72,6 +72,7 @@ export interface EarningsSummary {
 
 export interface ShopSettings {
   shopName: string;
+  shopAddress: string;
   qrCode: string;
   qrVersion: number;
   counterOpen: boolean;

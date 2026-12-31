@@ -161,6 +161,7 @@ export function createInitialState(): AppState {
     rateCard: DEFAULT_RATE_CARD,
     shop: {
       shopName: 'QuickCopy Express',
+      shopAddress: '',
       qrCode: 'XRX-MAIN',
       qrVersion: 1,
       counterOpen: true,

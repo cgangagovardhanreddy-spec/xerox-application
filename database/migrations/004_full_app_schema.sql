@@ -52,17 +52,21 @@ CREATE INDEX IF NOT EXISTS idx_quickcopy_owner_sessions_expires
 -- 3. Shop Settings (single configuration row, id = 1)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS quickcopy.shop_settings (
-  id                SMALLINT     PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-  shop_name         VARCHAR(120) NOT NULL DEFAULT 'QuickCopy Express',
-  qr_code           VARCHAR(32)  NOT NULL DEFAULT 'XRX-MAIN',
-  qr_version        INTEGER      NOT NULL DEFAULT 1 CHECK (qr_version >= 1),
-  counter_open      BOOLEAN      NOT NULL DEFAULT TRUE,
+  id                    SMALLINT     PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  shop_name             VARCHAR(120) NOT NULL DEFAULT 'QuickCopy Express',
+  shop_address          TEXT         NOT NULL DEFAULT '',
+  qr_code               VARCHAR(32)  NOT NULL DEFAULT 'XRX-MAIN',
+  qr_version            INTEGER      NOT NULL DEFAULT 1 CHECK (qr_version >= 1),
+  counter_open          BOOLEAN      NOT NULL DEFAULT TRUE,
   token_prefix          VARCHAR(10)  NOT NULL DEFAULT 'XRX',
   reset_token_daily     BOOLEAN      NOT NULL DEFAULT FALSE,
   shop_timezone         VARCHAR(64)  NOT NULL DEFAULT 'Asia/Kolkata',
   last_weekly_reset_key VARCHAR(16)  NOT NULL DEFAULT '',
   updated_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE quickcopy.shop_settings
+  ADD COLUMN IF NOT EXISTS shop_address TEXT NOT NULL DEFAULT '';
 
 ALTER TABLE quickcopy.shop_settings
   ADD COLUMN IF NOT EXISTS last_weekly_reset_key VARCHAR(16) NOT NULL DEFAULT '';

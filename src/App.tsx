@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CustomerOrderView } from './components/CustomerOrderView';
 import { LandingPageView } from './components/LandingPageView';
 import { OwnerAuthGate } from './components/OwnerAuthGate';
-import { StaffDashboardView } from './components/StaffDashboardView';
+import { StaffDashboardView, type OwnerTab } from './components/StaffDashboardView';
 import {
   advanceOrderApi,
   createOrderApi,
@@ -36,8 +36,23 @@ import type {
 type ActiveView = 'landing' | 'customer' | 'owner';
 type AuthMode = 'login' | 'setup' | undefined;
 
+function readOwnerTabFromPath(pathname: string): OwnerTab {
+  if (pathname === '/owner/qr') return 'qr';
+  if (pathname === '/owner/earnings') return 'earnings';
+  if (pathname === '/owner/profile') return 'profile';
+  return 'queue';
+}
+
+function ownerTabToPath(tab: OwnerTab): string {
+  if (tab === 'qr') return '/owner/qr';
+  if (tab === 'earnings') return '/owner/earnings';
+  if (tab === 'profile') return '/owner/profile';
+  return '/owner';
+}
+
 function readInitialRoute(): {
   view: ActiveView;
+  ownerTab: OwnerTab;
   shopCode: string | null;
   authMode: AuthMode;
 } {
@@ -51,13 +66,18 @@ function readInitialRoute(): {
 
   // Customer order page ONLY opens via the shop QR link (/?shop=<code>).
   if (shopCode) {
-    return { view: 'customer', shopCode, authMode: undefined };
+    return { view: 'customer', ownerTab: 'queue', shopCode, authMode: undefined };
   }
-  if (pathname === '/owner' || params.get('view') === 'owner') {
-    return { view: 'owner', shopCode: null, authMode };
+  if (pathname === '/owner' || pathname.startsWith('/owner/') || params.get('view') === 'owner') {
+    return {
+      view: 'owner',
+      ownerTab: readOwnerTabFromPath(pathname),
+      shopCode: null,
+      authMode,
+    };
   }
   // Default landing/hero page when opening the website link directly.
-  return { view: 'landing', shopCode: null, authMode: undefined };
+  return { view: 'landing', ownerTab: 'queue', shopCode: null, authMode: undefined };
 }
 
 export default function App() {
@@ -74,6 +94,7 @@ export default function App() {
   const [placedOrders, setPlacedOrders] = useState<PrintOrder[]>([]);
 
   const [activeView, setActiveView] = useState<ActiveView>(initialRoute.view);
+  const [ownerTab, setOwnerTab] = useState<OwnerTab>(initialRoute.ownerTab);
   const [authMode, setAuthMode] = useState<AuthMode>(initialRoute.authMode);
   const [scannedShopCode, setScannedShopCode] = useState<string | null>(
     initialRoute.shopCode
@@ -156,6 +177,7 @@ export default function App() {
     const handlePopState = () => {
       const route = readInitialRoute();
       setActiveView(route.view);
+      setOwnerTab(route.ownerTab);
       setAuthMode(route.authMode);
       setScannedShopCode(route.shopCode);
     };
@@ -164,14 +186,15 @@ export default function App() {
   }, []);
 
   const navigateTo = useCallback(
-    (view: ActiveView, shopCode?: string | null, mode?: AuthMode) => {
+    (view: ActiveView, shopCode?: string | null, mode?: AuthMode, tab?: OwnerTab) => {
       const url = new URL(window.location.origin);
       let nextView: ActiveView = view;
+      const nextTab: OwnerTab = tab ?? 'queue';
       if (view === 'customer' && shopCode) {
         url.pathname = '/';
         url.searchParams.set('shop', shopCode);
       } else if (view === 'owner') {
-        url.pathname = '/owner';
+        url.pathname = ownerTabToPath(nextTab);
         if (mode) {
           url.searchParams.set('mode', mode);
         }
@@ -181,6 +204,9 @@ export default function App() {
       }
       window.history.pushState({}, '', url.toString());
       setActiveView(nextView);
+      if (nextView === 'owner') {
+        setOwnerTab(nextTab);
+      }
       setAuthMode(nextView === 'owner' ? mode : undefined);
       setScannedShopCode(nextView === 'customer' ? (shopCode ?? null) : null);
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -272,7 +298,12 @@ export default function App() {
   }, [ownerToken]);
 
   const handleSaveProfile = useCallback(
-    async (profile: { shopName: string; ownerName: string; ownerPhone: string }) => {
+    async (profile: {
+      shopName: string;
+      shopAddress: string;
+      ownerName: string;
+      ownerPhone: string;
+    }) => {
       if (!ownerToken) return;
       const payload = await updateOwnerProfileApi(ownerToken, profile);
       setCurrentOwner(payload.owner);
@@ -307,12 +338,14 @@ export default function App() {
   if (activeView === 'owner') {
     return ownerToken && currentOwner ? (
       <StaffDashboardView
+        activeTab={ownerTab}
         owner={currentOwner}
         ownerToken={ownerToken}
         orders={ownerOrders}
         earnings={earnings}
         rateCard={rateCard}
         shop={shop}
+        onChangeTab={(tab) => navigateTo('owner', null, undefined, tab)}
         onAdvanceOrder={(id) => void handleAdvanceOrder(id)}
         onSaveRateCard={(rc) => void handleSaveRateCard(rc)}
         onSaveProfile={handleSaveProfile}

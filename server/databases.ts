@@ -30,6 +30,7 @@ export interface RateCard {
 
 export interface ShopSettings {
   shopName: string;
+  shopAddress: string;
   qrCode: string;
   qrVersion: number;
   counterOpen: boolean;
@@ -239,6 +240,7 @@ function mapFileMetaRow(row: Record<string, unknown>): StoredFileMeta {
 function mapShopRow(row: Record<string, unknown>): ShopSettings {
   return {
     shopName: String(row.shop_name),
+    shopAddress: String(row.shop_address ?? ''),
     qrCode: String(row.qr_code),
     qrVersion: Number(row.qr_version),
     counterOpen: Boolean(row.counter_open),
@@ -399,11 +401,21 @@ export const shopDb = {
     return this.get();
   },
 
-  async setShopName(shopName: string): Promise<ShopDatabaseState> {
-    await pool.query(
-      'UPDATE quickcopy.shop_settings SET shop_name = $1 WHERE id = 1',
-      [shopName]
-    );
+  async setShopDetails(details: {
+    shopName: string;
+    shopAddress?: string;
+  }): Promise<ShopDatabaseState> {
+    if (details.shopAddress !== undefined) {
+      await pool.query(
+        'UPDATE quickcopy.shop_settings SET shop_name = $1, shop_address = $2 WHERE id = 1',
+        [details.shopName, details.shopAddress]
+      );
+    } else {
+      await pool.query(
+        'UPDATE quickcopy.shop_settings SET shop_name = $1 WHERE id = 1',
+        [details.shopName]
+      );
+    }
     return this.get();
   },
 

@@ -173,6 +173,7 @@ export async function fetchOwnerStatus(): Promise<boolean> {
 export async function setupOwnerAccount(payload: {
   name: string;
   shopName?: string;
+  shopAddress?: string;
   phone?: string;
   email: string;
   password: string;
@@ -219,7 +220,12 @@ export async function loginOwnerWithGoogle(
 
 export async function updateOwnerProfileApi(
   ownerToken: string,
-  payload: { shopName: string; ownerName: string; ownerPhone: string }
+  payload: {
+    shopName: string;
+    shopAddress: string;
+    ownerName: string;
+    ownerPhone: string;
+  }
 ): Promise<{ owner: OwnerAccount; shop: ShopSettings; rateCard: RateCard }> {
   const response = await fetch('/api/owner/profile', {
     method: 'PUT',

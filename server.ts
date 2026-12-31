@@ -277,6 +277,8 @@ async function startServer(): Promise<void> {
 
       const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
       const rawShopName = typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
+      const rawShopAddress =
+        typeof req.body?.shopAddress === 'string' ? req.body.shopAddress.trim().slice(0, 300) : '';
       const phoneDigits = normalizePhoneDigits(req.body?.phone);
       const email = normalizeEmail(req.body?.email);
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
@@ -312,7 +314,10 @@ async function startServer(): Promise<void> {
       });
 
       if (rawShopName) {
-        await shopDb.setShopName(rawShopName);
+        await shopDb.setShopDetails({
+          shopName: rawShopName,
+          shopAddress: rawShopAddress,
+        });
       }
 
       const token = await sessionsDb.create(owner.id, SESSION_TTL_MS);
@@ -410,6 +415,8 @@ async function startServer(): Promise<void> {
         typeof req.body?.ownerName === 'string' ? req.body.ownerName.trim() : '';
       const shopName =
         typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
+      const shopAddress =
+        typeof req.body?.shopAddress === 'string' ? req.body.shopAddress.trim().slice(0, 300) : '';
       const rawPhone = typeof req.body?.ownerPhone === 'string' ? req.body.ownerPhone.trim() : '';
       const phoneDigits = normalizePhoneDigits(rawPhone);
 
@@ -429,7 +436,7 @@ async function startServer(): Promise<void> {
       const formattedPhone = phoneDigits ? formatIndianPhone(phoneDigits) : '';
       const [updatedOwner, updatedShopState] = await Promise.all([
         ownersDb.updateProfile(auth.owner.id, { name: ownerName, phone: formattedPhone }),
-        shopDb.setShopName(shopName),
+        shopDb.setShopDetails({ shopName, shopAddress }),
       ]);
 
       if (!updatedOwner) {

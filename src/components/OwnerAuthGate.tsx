@@ -24,6 +24,7 @@ export function OwnerAuthGate({
   const [hasOwner, setHasOwner] = useState<boolean>(true);
 
   const [shopName, setShopName] = useState('');
+  const [shopAddress, setShopAddress] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -104,6 +105,7 @@ export function OwnerAuthGate({
         const res = await setupOwnerAccount({
           name: name.trim(),
           shopName: shopName.trim(),
+          shopAddress: shopAddress.trim(),
           phone: phone.trim(),
           email: email.trim(),
           password,
@@ -272,6 +274,18 @@ export function OwnerAuthGate({
                         className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                       />
                     </div>
+                  </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-body text-label-lg text-light-on-surface">
+                      Shop Address
+                    </span>
+                    <input
+                      type="text"
+                      value={shopAddress}
+                      onChange={(e) => setShopAddress(e.target.value)}
+                      placeholder="e.g., Shop No. 4, Near Main College Gate"
+                      className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
                   </label>
                 </>
               )}
