@@ -1,0 +1,283 @@
+import type {
+  BindingType,
+  OwnerAccount,
+  PaperSize,
+  PrintColor,
+  PrintOrder,
+  PrintSides,
+  RateCard,
+  ShopSettings,
+} from '../types';
+
+export interface ShopPayload {
+  shop: ShopSettings;
+  rateCard: RateCard;
+}
+
+export interface UploadedFileResponse {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface OwnerAuthResponse {
+  token: string;
+  owner: OwnerAccount;
+}
+
+async function readError(response: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await response.json()) as { error?: unknown };
+    if (typeof data?.error === 'string' && data.error.trim()) {
+      return data.error;
+    }
+  } catch {
+    // Ignore JSON parse failure
+  }
+  return fallback;
+}
+
+function ownerHeaders(ownerToken: string, extra?: Record<string, string>): Record<string, string> {
+  return {
+    Authorization: `Bearer ${ownerToken}`,
+    ...(extra ?? {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Public & Customer Endpoints
+// ---------------------------------------------------------------------------
+export async function fetchShopState(ownerToken?: string | null): Promise<ShopPayload> {
+  const response = await fetch('/api/shop', {
+    headers: ownerToken ? { Authorization: `Bearer ${ownerToken}` } : undefined,
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not load shop settings.'));
+  }
+  return (await response.json()) as ShopPayload;
+}
+
+export async function fetchActiveQueueCount(): Promise<number> {
+  const response = await fetch('/api/orders/summary');
+  if (!response.ok) return 0;
+  const data = (await response.json()) as { activeCount: number };
+  return data.activeCount;
+}
+
+export async function fetchOrderStatusByToken(token: string): Promise<Partial<PrintOrder> | null> {
+  const response = await fetch(`/api/orders/status/${encodeURIComponent(token)}`);
+  if (!response.ok) return null;
+  const data = (await response.json()) as { order: Partial<PrintOrder> };
+  return data.order;
+}
+
+export async function createOrderApi(
+  payload: {
+    customerName: string;
+    customerPhone: string;
+    fileName: string;
+    fileSizeBytes: number;
+    fileSourceLabel: string;
+    fileId?: string;
+    mimeType?: string;
+    pages: number;
+    color: PrintColor;
+    sides: PrintSides;
+    paperSize: PaperSize;
+    binding: BindingType;
+    copies: number;
+    instructions: string;
+    neededBy?: string;
+    qrCode?: string | null;
+  }
+): Promise<PrintOrder> {
+  const response = await fetch('/api/orders', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not place order.'));
+  }
+  const data = (await response.json()) as { order: PrintOrder };
+  return data.order;
+}
+
+export async function uploadDocumentFile(file: File): Promise<UploadedFileResponse> {
+  const response = await fetch('/api/files', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+      'X-File-Type': file.type || 'application/octet-stream',
+    },
+    body: file,
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not upload file.'));
+  }
+  const data = (await response.json()) as { file: UploadedFileResponse };
+  return data.file;
+}
+
+// ---------------------------------------------------------------------------
+// Owner Authentication & Protected Dashboard Endpoints
+// ---------------------------------------------------------------------------
+export async function fetchOwnerStatus(): Promise<boolean> {
+  const response = await fetch('/api/owner/status');
+  if (!response.ok) return true;
+  const data = (await response.json()) as { hasOwner: boolean };
+  return Boolean(data.hasOwner);
+}
+
+export async function setupOwnerAccount(payload: {
+  name: string;
+  email: string;
+  password: string;
+}): Promise<OwnerAuthResponse> {
+  const response = await fetch('/api/owner/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not create owner account.'));
+  }
+  return (await response.json()) as OwnerAuthResponse;
+}
+
+export async function loginOwnerAccount(payload: {
+  email: string;
+  password: string;
+}): Promise<OwnerAuthResponse> {
+  const response = await fetch('/api/owner/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Invalid owner email or password.'));
+  }
+  return (await response.json()) as OwnerAuthResponse;
+}
+
+export async function loginOwnerWithGoogle(
+  accessToken: string
+): Promise<OwnerAuthResponse> {
+  const response = await fetch('/api/owner/google', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ accessToken }),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not sign in with Google.'));
+  }
+  return (await response.json()) as OwnerAuthResponse;
+}
+
+export async function logoutOwnerAccount(ownerToken: string): Promise<void> {
+  await fetch('/api/owner/logout', {
+    method: 'POST',
+    headers: ownerHeaders(ownerToken),
+  }).catch(() => {});
+}
+
+export async function fetchOwnerOrders(ownerToken: string): Promise<PrintOrder[]> {
+  const response = await fetch('/api/owner/orders', {
+    headers: ownerHeaders(ownerToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not load orders.'));
+  }
+  const data = (await response.json()) as { orders: PrintOrder[] };
+  return data.orders;
+}
+
+export async function advanceOrderApi(
+  ownerToken: string,
+  orderId: string
+): Promise<PrintOrder> {
+  const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/advance`, {
+    method: 'PATCH',
+    headers: ownerHeaders(ownerToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not update order status.'));
+  }
+  const data = (await response.json()) as { order: PrintOrder };
+  return data.order;
+}
+
+export async function saveRateCardApi(
+  ownerToken: string,
+  rateCard: RateCard
+): Promise<ShopPayload> {
+  const response = await fetch('/api/shop/rate-card', {
+    method: 'PUT',
+    headers: ownerHeaders(ownerToken, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify(rateCard),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not save rate card.'));
+  }
+  return (await response.json()) as ShopPayload;
+}
+
+export async function toggleCounterApi(
+  ownerToken: string,
+  counterOpen: boolean
+): Promise<ShopPayload> {
+  const response = await fetch('/api/shop/counter', {
+    method: 'PATCH',
+    headers: ownerHeaders(ownerToken, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ counterOpen }),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not update counter status.'));
+  }
+  return (await response.json()) as ShopPayload;
+}
+
+export async function regenerateQrApi(ownerToken: string): Promise<ShopPayload> {
+  const response = await fetch('/api/shop/qr/regenerate', {
+    method: 'POST',
+    headers: ownerHeaders(ownerToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not regenerate QR link.'));
+  }
+  return (await response.json()) as ShopPayload;
+}
+
+export async function fetchProtectedFileBlob(
+  ownerToken: string,
+  fileId: string,
+  forceDownload = false
+): Promise<Blob> {
+  const query = forceDownload ? '?download=1' : '';
+  const response = await fetch(`/api/files/${encodeURIComponent(fileId)}${query}`, {
+    headers: ownerHeaders(ownerToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not load document file.'));
+  }
+  return response.blob();
+}
+
+export async function downloadProtectedFile(
+  ownerToken: string,
+  fileId: string,
+  fileName: string
+): Promise<void> {
+  const blob = await fetchProtectedFileBlob(ownerToken, fileId, true);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+}

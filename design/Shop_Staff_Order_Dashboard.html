@@ -1,0 +1,580 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shop Staff Order Dashboard — QuickCopy Express</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="7a86891ceb320a13===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'success-container': '#DCFCE7',
+        'on-success-container': '#14532D',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#78350F',
+        'info': '#1D4ED8',
+        'on-info': '#FFFFFF',
+        'info-container': '#DBEAFE',
+        'on-info-container': '#1E3A8A',
+        'light-primary': '#93000B',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#B91C1C',
+        'light-on-primary-container': '#FFEDEA',
+        'light-secondary': '#904D00',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#78350F',
+        'light-tertiary': '#00497F',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#DBEAFE',
+        'light-on-tertiary-container': '#1E3A8A',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FAF8F5',
+        'light-on-background': '#1F1A17',
+        'light-surface': '#FAF8F5',
+        'light-surface-dim': '#EAE3DB',
+        'light-surface-bright': '#FFFFFF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F4EFEA',
+        'light-surface-container': '#EDE6DF',
+        'light-surface-container-high': '#E4DBD2',
+        'light-surface-container-highest': '#D9CEC4',
+        'light-on-surface': '#1F1A17',
+        'light-surface-variant': '#EDE6DF',
+        'light-on-surface-variant': '#5C514B',
+        'light-outline': '#8C7F77',
+        'light-outline-variant': '#D9CEC4',
+        'light-inverse-surface': '#2E2622',
+        'light-inverse-on-surface': '#FAF8F5',
+        'light-inverse-primary': '#FFB4AB',
+        'dark-primary': '#FFB4AB',
+        'dark-on-primary': '#690005',
+        'dark-primary-container': '#B91C1C',
+        'dark-on-primary-container': '#FFEDEA',
+        'dark-secondary': '#FFB77D',
+        'dark-on-secondary': '#4D2600',
+        'dark-secondary-container': '#904D00',
+        'dark-on-secondary-container': '#FEF3C7',
+        'dark-tertiary': '#A0CAFF',
+        'dark-on-tertiary': '#003259',
+        'dark-tertiary-container': '#00497F',
+        'dark-on-tertiary-container': '#DBEAFE',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#1B1614',
+        'dark-on-background': '#F4EFEA',
+        'dark-surface': '#1B1614',
+        'dark-surface-dim': '#15110F',
+        'dark-surface-bright': '#3B312C',
+        'dark-surface-container-lowest': '#14100E',
+        'dark-surface-container-low': '#241D1A',
+        'dark-surface-container': '#2C2420',
+        'dark-surface-container-high': '#372E29',
+        'dark-surface-container-highest': '#433833',
+        'dark-on-surface': '#F4EFEA',
+        'dark-surface-variant': '#372E29',
+        'dark-on-surface-variant': '#CFC4BC',
+        'dark-outline': '#9C8F87',
+        'dark-outline-variant': '#4D423C',
+        'dark-inverse-surface': '#F4EFEA',
+        'dark-inverse-on-surface': '#1F1A17',
+        'dark-inverse-primary': '#93000B',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '40px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Outfit"', 'sans-serif'],
+        'headline': ['"Outfit"', 'sans-serif'],
+        'title': ['"Hanken Grotesk"', 'sans-serif'],
+        'body': ['"Hanken Grotesk"', 'sans-serif'],
+        'label': ['"Hanken Grotesk"', 'sans-serif'],
+        'mono': ['"Reddit Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['40px', { lineHeight: '46px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['30px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['22px', { lineHeight: '28px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-lg': ['20px', { lineHeight: '26px', letterSpacing: '0.2px', fontWeight: '700' }],
+        'mono-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Reddit+Mono:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface antialiased">
+  <div class="min-h-screen flex flex-col">
+
+    <!-- Top Counter Header -->
+    <header class="bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <div class="w-10 h-10 rounded-sm bg-light-primary text-light-on-primary flex items-center justify-center">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">print_connect</span>
+        </div>
+        <div>
+          <h1 class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">QuickCopy Express — Staff Counter</h1>
+          <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Live Print Queue &amp; Pay-at-Counter Billing</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-md">
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-body text-label-sm" data-design-text-token="label-sm">
+          <span class="material-symbols-outlined text-label-lg" aria-hidden="true">storefront</span>
+          Counter Open
+        </span>
+      </div>
+    </header>
+
+    <!-- Main Dashboard Grid -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-gutter-lg py-gutter-lg flex flex-col gap-gutter-lg">
+
+      <!-- Daily Summary Widget -->
+      <section aria-label="Daily Summary" class="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col justify-between gap-gutter-sm">
+          <header class="flex items-baseline justify-between gap-gutter-sm">
+            <h2 class="font-headline text-title-lg text-light-on-surface" data-design-text-token="title-lg">Orders Today</h2>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">31 Dec</span>
+          </header>
+          <div>
+            <p id="stat-total-orders" class="font-mono text-display-lg text-light-on-surface tabular-nums" data-design-text-token="display-lg">28</p>
+            <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">9 with Tape or Spiral Binding</p>
+          </div>
+        </article>
+
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col justify-between gap-gutter-sm">
+          <header class="flex items-baseline justify-between gap-gutter-sm">
+            <h2 class="font-headline text-title-lg text-light-on-surface" data-design-text-token="title-lg">Active Queue</h2>
+            <span class="font-mono text-mono-sm text-light-primary tabular-nums" data-design-text-token="mono-sm">Live</span>
+          </header>
+          <div>
+            <p id="stat-pending-jobs" class="font-mono text-display-lg text-light-primary tabular-nums" data-design-text-token="display-lg">3</p>
+            <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Pending or currently printing</p>
+          </div>
+        </article>
+
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col justify-between gap-gutter-sm">
+          <header class="flex items-baseline justify-between gap-gutter-sm">
+            <h2 class="font-headline text-title-lg text-light-on-surface" data-design-text-token="title-lg">Counter Revenue</h2>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">Cash / UPI</span>
+          </header>
+          <div>
+            <p id="stat-revenue" class="font-mono text-display-lg text-success tabular-nums" data-design-text-token="display-lg">₹4,820</p>
+            <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Collected &amp; pending pickup today</p>
+          </div>
+        </article>
+      </section>
+
+      <!-- Two-Column Workspace: Live Order Queue (8 cols) + Rate Card Settings (4 cols) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+
+        <!-- Live Order Queue -->
+        <section aria-labelledby="queue-heading" class="lg:col-span-8 flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-sm">
+              <h2 id="queue-heading" class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">Live Order Queue</h2>
+              <!-- COMPONENT: badge-numeric -->
+              <span id="queue-count-badge" data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center min-w-[24px] h-6 px-gutter-xs rounded-full bg-light-surface-container text-light-on-surface border border-light-outline-variant font-mono text-mono-sm tabular-nums">
+                <span data-design-text-token="mono-sm">4</span>
+              </span>
+            </div>
+            <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Sorted by newest first</span>
+          </div>
+
+          <!-- COMPONENT: table-standard -->
+          <div data-component-id="table-standard" data-component-type="table" data-component-variant="standard" class="w-full overflow-x-auto bg-light-surface-container-lowest border border-light-outline-variant rounded">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-light-surface-container-low border-b border-light-outline-variant">
+                <tr>
+                  <th scope="col" class="px-gutter-md py-gutter-sm font-body text-label-sm text-light-on-surface-variant">
+                    <span data-design-text-token="label-sm">Token &amp; Customer</span>
+                  </th>
+                  <th scope="col" class="px-gutter-md py-gutter-sm font-body text-label-sm text-light-on-surface-variant">
+                    <span data-design-text-token="label-sm">Document &amp; Specs</span>
+                  </th>
+                  <th scope="col" class="px-gutter-md py-gutter-sm font-body text-label-sm text-light-on-surface-variant">
+                    <span data-design-text-token="label-sm">Binding</span>
+                  </th>
+                  <th scope="col" class="px-gutter-md py-gutter-sm font-body text-label-sm text-light-on-surface-variant text-right">
+                    <span data-design-text-token="label-sm">Collect</span>
+                  </th>
+                  <th scope="col" class="px-gutter-md py-gutter-sm font-body text-label-sm text-light-on-surface-variant">
+                    <span data-design-text-token="label-sm">Workflow Action</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="order-queue-body" class="divide-y divide-light-outline-variant">
+                <!-- Row 1: Pending + Tape Binding -->
+                <tr data-status="pending" class="hover:bg-light-surface-container-low transition-colors duration-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="block font-mono text-mono-md text-light-primary tabular-nums" data-design-text-token="mono-md">#XRX-104</span>
+                    <span class="block font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Aarti Sharma</span>
+                    <span class="block font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">98765 43210</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex items-center gap-gutter-sm">
+                      <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Thesis_Final_v3.pdf</span>
+                      <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high" title="Open file for printing">
+                        <span class="material-symbols-outlined text-label-lg" aria-hidden="true">print</span>
+                        <span data-design-text-token="label-sm">Print</span>
+                      </button>
+                    </div>
+                    <p class="font-body text-body-md text-light-on-surface-variant mt-gutter-xs" data-design-text-token="body-md">48p · B&amp;W Double-Sided · A4 · 2 copies</p>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-body text-label-sm" data-design-text-token="label-sm">TAPE BINDING</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right">
+                    <span class="font-mono text-mono-md text-light-on-surface tabular-nums" data-design-text-token="mono-md">₹194</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex flex-col gap-gutter-xs items-start">
+                      <span class="status-pill inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface border border-light-outline-variant font-body text-label-sm" data-design-text-token="label-sm">Pending</span>
+                      <button type="button" class="advance-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-primary text-light-on-primary font-body text-label-sm hover:bg-light-primary-container transition-colors duration-state-change">
+                        <span data-design-text-token="label-sm">Start Printing</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- Row 2: Printing + Spiral Binding -->
+                <tr data-status="printing" class="hover:bg-light-surface-container-low transition-colors duration-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="block font-mono text-mono-md text-light-primary tabular-nums" data-design-text-token="mono-md">#XRX-103</span>
+                    <span class="block font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Rohan Mehta</span>
+                    <span class="block font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">99201 84722</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex items-center gap-gutter-sm">
+                      <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Q4_Board_Deck.pdf</span>
+                      <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high" title="Open file for printing">
+                        <span class="material-symbols-outlined text-label-lg" aria-hidden="true">print</span>
+                        <span data-design-text-token="label-sm">Print</span>
+                      </button>
+                    </div>
+                    <p class="font-body text-body-md text-light-on-surface-variant mt-gutter-xs" data-design-text-token="body-md">24p · Color Single-Sided · A4 · 3 copies</p>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-info-container text-on-info-container font-body text-label-sm" data-design-text-token="label-sm">SPIRAL BINDING</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right">
+                    <span class="font-mono text-mono-md text-light-on-surface tabular-nums" data-design-text-token="mono-md">₹840</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex flex-col gap-gutter-xs items-start">
+                      <span class="status-pill inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-info-container text-on-info-container font-body text-label-sm" data-design-text-token="label-sm">Printing</span>
+                      <button type="button" class="advance-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-primary text-light-on-primary font-body text-label-sm hover:bg-light-primary-container transition-colors duration-state-change">
+                        <span data-design-text-token="label-sm">Mark Ready</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- Row 3: Ready for Pickup + Tape Binding -->
+                <tr data-status="ready" class="hover:bg-light-surface-container-low transition-colors duration-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="block font-mono text-mono-md text-light-primary tabular-nums" data-design-text-token="mono-md">#XRX-102</span>
+                    <span class="block font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Priya Nair</span>
+                    <span class="block font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">97654 11209</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex items-center gap-gutter-sm">
+                      <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Lab_Manual_Sem4.pdf</span>
+                      <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high" title="Open file for printing">
+                        <span class="material-symbols-outlined text-label-lg" aria-hidden="true">print</span>
+                        <span data-design-text-token="label-sm">Print</span>
+                      </button>
+                    </div>
+                    <p class="font-body text-body-md text-light-on-surface-variant mt-gutter-xs" data-design-text-token="body-md">62p · B&amp;W Double-Sided · A4 · 1 copy</p>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-body text-label-sm" data-design-text-token="label-sm">TAPE BINDING</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right">
+                    <span class="font-mono text-mono-md text-light-on-surface tabular-nums" data-design-text-token="mono-md">₹118</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex flex-col gap-gutter-xs items-start">
+                      <span class="status-pill inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-body text-label-sm" data-design-text-token="label-sm">Ready for Pickup</span>
+                      <button type="button" class="advance-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-label-sm hover:bg-light-surface-container transition-colors duration-state-change">
+                        <span data-design-text-token="label-sm">Paid at Counter</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+
+                <!-- Row 4: Pending + Loose -->
+                <tr data-status="pending" class="hover:bg-light-surface-container-low transition-colors duration-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="block font-mono text-mono-md text-light-primary tabular-nums" data-design-text-token="mono-md">#XRX-101</span>
+                    <span class="block font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Vikram Desai</span>
+                    <span class="block font-mono text-mono-sm text-light-on-surface-variant tabular-nums" data-design-text-token="mono-sm">98112 33904</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex items-center gap-gutter-sm">
+                      <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Site_Plan_A3.pdf</span>
+                      <button type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high" title="Open file for printing">
+                        <span class="material-symbols-outlined text-label-lg" aria-hidden="true">print</span>
+                        <span data-design-text-token="label-sm">Print</span>
+                      </button>
+                    </div>
+                    <p class="font-body text-body-md text-light-on-surface-variant mt-gutter-xs" data-design-text-token="body-md">6p · Color Single-Sided · A3 · 2 copies</p>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface-variant font-body text-label-sm" data-design-text-token="label-sm">LOOSE SHEETS</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right">
+                    <span class="font-mono text-mono-md text-light-on-surface tabular-nums" data-design-text-token="mono-md">₹240</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top">
+                    <div class="flex flex-col gap-gutter-xs items-start">
+                      <span class="status-pill inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container text-light-on-surface border border-light-outline-variant font-body text-label-sm" data-design-text-token="label-sm">Pending</span>
+                      <button type="button" class="advance-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-primary text-light-on-primary font-body text-label-sm hover:bg-light-primary-container transition-colors duration-state-change">
+                        <span data-design-text-token="label-sm">Start Printing</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Right Sidebar: Permanent Shop QR Code + Rate Card Settings -->
+        <div class="lg:col-span-4 flex flex-col gap-gutter-lg">
+
+          <!-- Permanent Customer Shop QR Code -->
+          <section aria-labelledby="shop-qr-heading" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col gap-gutter-md">
+            <header class="flex items-start justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-sm">
+              <div>
+                <h2 id="shop-qr-heading" class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">Customer Shop QR</h2>
+                <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Scan to open the order site. Valid lifelong until regenerated.</p>
+              </div>
+              <span class="shrink-0 inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-body text-label-sm" data-design-text-token="label-sm">PERMANENT</span>
+            </header>
+
+            <div class="flex items-center gap-gutter-md">
+              <!-- Crisp Inline SVG QR Code -->
+              <div class="w-24 h-24 shrink-0 p-gutter-xs bg-light-surface-container-lowest border border-light-outline rounded flex items-center justify-center">
+                <svg id="shop-qr-svg" viewBox="0 0 21 21" class="w-full h-full text-light-on-surface" fill="currentColor" aria-label="Permanent Shop QR Code">
+                  <!-- Top-left finder -->
+                  <path d="M0,0 h7 v7 h-7 z M1,1 v5 h5 v-5 z M2,2 h3 v3 h-3 z"></path>
+                  <!-- Top-right finder -->
+                  <path d="M14,0 h7 v7 h-7 z M15,1 v5 h5 v-5 z M16,2 h3 v3 h-3 z"></path>
+                  <!-- Bottom-left finder -->
+                  <path d="M0,14 h7 v7 h-7 z M1,15 v5 h5 v-5 z M2,16 h3 v3 h-3 z"></path>
+                  <!-- Data modules -->
+                  <path id="shop-qr-pattern" d="M8,1 h2 v1 h-2 z M11,1 h2 v2 h-2 z M8,3 h1 v2 h-1 z M10,4 h2 v1 h-2 z M8,6 h5 v1 h-5 z M1,8 h2 v1 h-2 z M4,8 h3 v2 h-3 z M8,8 h2 v2 h-2 z M11,8 h3 v1 h-3 z M15,8 h2 v2 h-2 z M18,8 h3 v1 h-3 z M0,10 h2 v2 h-2 z M3,11 h2 v1 h-2 z M6,10 h2 v3 h-2 z M9,11 h3 v2 h-3 z M13,10 h2 v2 h-2 z M16,11 h4 v1 h-4 z M8,14 h2 v2 h-2 z M11,14 h3 v1 h-3 z M15,14 h2 v3 h-2 z M18,14 h3 v2 h-3 z M9,17 h2 v3 h-2 z M12,16 h2 v2 h-2 z M14,18 h3 v2 h-3 z M18,18 h2 v2 h-2 z"></path>
+                </svg>
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs min-w-0 flex-1">
+                <span class="font-body text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Lifelong Customer Link</span>
+                <p id="shop-qr-url" class="font-mono text-mono-sm text-light-on-surface break-all" data-design-text-token="mono-sm">quickcopy.shop/s/XRX-MAIN</p>
+                <div class="flex flex-wrap items-center gap-gutter-xs pt-gutter-xs">
+                  <button id="copy-qr-link-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high transition-colors duration-state-change">
+                    <span class="material-symbols-outlined text-label-lg" aria-hidden="true">content_copy</span>
+                    <span data-design-text-token="label-sm">Copy Link</span>
+                  </button>
+                  <button id="regen-qr-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest border border-light-outline font-body text-label-sm text-light-primary hover:bg-light-surface-container-low transition-colors duration-state-change">
+                    <span class="material-symbols-outlined text-label-lg" aria-hidden="true">refresh</span>
+                    <span data-design-text-token="label-sm">Regenerate</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <p id="qr-status-msg" hidden class="font-body text-label-sm text-light-primary" data-design-text-token="label-sm">
+              New QR generated. Previous printed QR codes are now inactive.
+            </p>
+          </section>
+
+          <!-- Rate Card & Pricing Settings Panel -->
+          <aside aria-labelledby="rate-card-heading" class="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col gap-gutter-md">
+            <header class="border-b border-light-outline-variant pb-gutter-sm">
+              <h2 id="rate-card-heading" class="font-headline text-headline-md text-light-on-surface" data-design-text-token="headline-md">Rate Card Settings</h2>
+              <p class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Changes apply immediately to new customer orders.</p>
+            </header>
+
+          <form id="rate-card-form" class="flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="rate-bw-single" class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">B&amp;W Single-Sided (₹/pg)</label>
+              <input id="rate-bw-single" type="number" step="0.5" value="2.0" class="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="rate-bw-double" class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">B&amp;W Double-Sided (₹/pg)</label>
+              <input id="rate-bw-double" type="number" step="0.5" value="1.5" class="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="rate-color-single" class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Color Single-Sided (₹/pg)</label>
+              <input id="rate-color-single" type="number" step="0.5" value="10.0" class="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="rate-color-double" class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Color Double-Sided (₹/pg)</label>
+              <input id="rate-color-double" type="number" step="0.5" value="8.0" class="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </div>
+
+            <hr class="border-light-outline-variant my-gutter-xs">
+
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="rate-tape" class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Tape Binding (₹/copy)</label>
+              <input id="rate-tape" type="number" step="1" value="25" class="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="rate-spiral" class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Spiral Binding (₹/copy)</label>
+              <input id="rate-spiral" type="number" step="1" value="40" class="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </div>
+
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <label for="rate-staple" class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Corner Staple (₹/copy)</label>
+              <input id="rate-staple" type="number" step="1" value="5" class="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary">
+            </div>
+
+            <!-- COMPONENT: button-secondary -->
+            <button id="save-rates-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="mt-gutter-sm w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-label-lg hover:bg-light-surface-container-low transition-colors duration-state-change">
+              <span data-design-text-token="label-lg">Save Rate Card</span>
+            </button>
+
+            <p id="rates-saved-msg" hidden class="font-body text-label-sm text-success text-center" data-design-text-token="label-sm">
+              Rates updated for all new orders.
+            </p>
+          </form>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const flow = {
+        pending: { next: 'printing', label: 'Printing', btn: 'Mark Ready', pillClass: 'bg-info-container text-on-info-container' },
+        printing: { next: 'ready', label: 'Ready for Pickup', btn: 'Paid at Counter', pillClass: 'bg-success-container text-on-success-container' },
+        ready: { next: 'completed', label: 'Completed', btn: 'Done', pillClass: 'bg-light-surface-container text-light-on-surface-variant' }
+      };
+
+      function updateActiveCount() {
+        const rows = document.querySelectorAll('#order-queue-body tr');
+        let active = 0;
+        rows.forEach(function (r) {
+          const st = r.getAttribute('data-status');
+          if (st === 'pending' || st === 'printing') active += 1;
+        });
+        document.getElementById('stat-pending-jobs').textContent = String(active);
+      }
+
+      document.querySelectorAll('.advance-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const row = btn.closest('tr');
+          const cur = row.getAttribute('data-status');
+          const step = flow[cur];
+          if (!step) return;
+
+          row.setAttribute('data-status', step.next);
+          const pill = row.querySelector('.status-pill');
+          pill.className = 'status-pill inline-flex items-center px-gutter-sm py-gutter-xs rounded-full font-body text-label-sm ' + step.pillClass;
+          pill.textContent = step.label;
+
+          if (step.next === 'completed') {
+            btn.disabled = true;
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+            btn.querySelector('span').textContent = 'Paid';
+          } else {
+            btn.querySelector('span').textContent = step.btn;
+          }
+          updateActiveCount();
+        });
+      });
+
+      document.getElementById('save-rates-btn').addEventListener('click', function () {
+        const msg = document.getElementById('rates-saved-msg');
+        msg.hidden = false;
+        setTimeout(function () { msg.hidden = true; }, 2500);
+      });
+
+      let qrVersion = 1;
+      document.getElementById('copy-qr-link-btn').addEventListener('click', function () {
+        const urlText = document.getElementById('shop-qr-url').textContent;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText('https://' + urlText).catch(function () {});
+        }
+        const label = this.querySelector('span[data-design-text-token]');
+        label.textContent = 'Copied!';
+        setTimeout(function () { label.textContent = 'Copy Link'; }, 1800);
+      });
+
+      document.getElementById('regen-qr-btn').addEventListener('click', function () {
+        qrVersion += 1;
+        const suffix = 'XRX-' + (100 + qrVersion * 7);
+        document.getElementById('shop-qr-url').textContent = 'quickcopy.shop/s/' + suffix;
+        const msg = document.getElementById('qr-status-msg');
+        msg.hidden = false;
+      });
+    })();
+  </script>
+
+
+</body></html>

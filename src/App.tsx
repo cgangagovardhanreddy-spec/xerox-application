@@ -1,0 +1,272 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { CustomerOrderView } from './components/CustomerOrderView';
+import { OwnerAuthGate } from './components/OwnerAuthGate';
+import { StaffDashboardView } from './components/StaffDashboardView';
+import {
+  advanceOrderApi,
+  createOrderApi,
+  fetchActiveQueueCount,
+  fetchOrderStatusByToken,
+  fetchOwnerOrders,
+  fetchShopState,
+  logoutOwnerAccount,
+  regenerateQrApi,
+  saveRateCardApi,
+  toggleCounterApi,
+} from './lib/api';
+import { signOutGoogle } from './lib/googleAuth';
+import { createInitialState } from './lib/store';
+import type {
+  OwnerAccount,
+  PrintOrder,
+  RateCard,
+  ShopSettings,
+} from './types';
+
+type ActiveView = 'customer' | 'owner';
+
+function readInitialRoute(): { view: ActiveView; shopCode: string | null } {
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(window.location.search);
+  const shopCode = params.get('shop');
+  const viewParam = params.get('view');
+
+  if (pathname === '/owner' || viewParam === 'owner') {
+    return { view: 'owner', shopCode: null };
+  }
+  return { view: 'customer', shopCode };
+}
+
+export default function App() {
+  const initialRoute = readInitialRoute();
+  const initial = createInitialState();
+
+  const [shop, setShop] = useState<ShopSettings>(initial.shop);
+  const [rateCard, setRateCard] = useState<RateCard>(initial.rateCard);
+  const [activeQueueCount, setActiveQueueCount] = useState<number>(0);
+
+  // Separate data slices: owner sees all orders; customers only track orders placed in this session
+  const [ownerOrders, setOwnerOrders] = useState<PrintOrder[]>([]);
+  const [placedOrders, setPlacedOrders] = useState<PrintOrder[]>([]);
+
+  const [activeView, setActiveView] = useState<ActiveView>(initialRoute.view);
+  const [scannedShopCode, setScannedShopCode] = useState<string | null>(
+    initialRoute.shopCode
+  );
+
+  // Owner auth session kept strictly in React memory (never persisted in localStorage)
+  const [ownerToken, setOwnerToken] = useState<string | null>(null);
+  const [currentOwner, setCurrentOwner] = useState<OwnerAccount | null>(null);
+
+  const syncPublicData = useCallback(async () => {
+    try {
+      const [shopPayload, count] = await Promise.all([
+        fetchShopState(ownerToken),
+        fetchActiveQueueCount(),
+      ]);
+      setShop(shopPayload.shop);
+      setRateCard(shopPayload.rateCard);
+      setActiveQueueCount(count);
+    } catch {
+      // Keep current rendered state on transient failure
+    }
+  }, [ownerToken]);
+
+  const syncOwnerOrders = useCallback(async () => {
+    if (!ownerToken) return;
+    try {
+      const list = await fetchOwnerOrders(ownerToken);
+      setOwnerOrders(list);
+      setActiveQueueCount(list.filter((o) => o.status !== 'completed').length);
+    } catch {
+      // Session expired or invalid -> prompt owner sign-in again
+      setOwnerToken(null);
+      setCurrentOwner(null);
+      setOwnerOrders([]);
+    }
+  }, [ownerToken]);
+
+  const syncPlacedOrderStatus = useCallback(async () => {
+    if (placedOrders.length === 0) return;
+    const latest = placedOrders[0];
+    const statusUpdate = await fetchOrderStatusByToken(latest.token);
+    if (statusUpdate && statusUpdate.status && statusUpdate.status !== latest.status) {
+      setPlacedOrders((prev) =>
+        prev.map((o) =>
+          o.token === latest.token
+            ? { ...o, status: statusUpdate.status! }
+            : o
+        )
+      );
+    }
+  }, [placedOrders]);
+
+  useEffect(() => {
+    void syncPublicData();
+    if (activeView === 'owner' && ownerToken) {
+      void syncOwnerOrders();
+    } else if (activeView === 'customer') {
+      void syncPlacedOrderStatus();
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void syncPublicData();
+        if (activeView === 'owner' && ownerToken) {
+          void syncOwnerOrders();
+        } else if (activeView === 'customer') {
+          void syncPlacedOrderStatus();
+        }
+      }
+    }, 5000);
+    return () => window.clearInterval(intervalId);
+  }, [activeView, ownerToken, syncPublicData, syncOwnerOrders, syncPlacedOrderStatus]);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      const route = readInitialRoute();
+      setActiveView(route.view);
+      setScannedShopCode(route.shopCode);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateTo = useCallback((view: ActiveView, shopCode?: string | null) => {
+    const url = new URL(window.location.origin);
+    if (view === 'owner') {
+      url.pathname = '/owner';
+    } else {
+      url.pathname = '/';
+      if (shopCode) {
+        url.searchParams.set('shop', shopCode);
+      }
+    }
+    window.history.pushState({}, '', url.toString());
+    setActiveView(view);
+    setScannedShopCode(view === 'customer' ? (shopCode ?? null) : null);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleOwnerAuthenticated = useCallback((token: string, owner: OwnerAccount) => {
+    setOwnerToken(token);
+    setCurrentOwner(owner);
+  }, []);
+
+  const handleOwnerLogout = useCallback(() => {
+    if (ownerToken) {
+      void logoutOwnerAccount(ownerToken);
+    }
+    void signOutGoogle();
+    setOwnerToken(null);
+    setCurrentOwner(null);
+    setOwnerOrders([]);
+  }, [ownerToken]);
+
+  const handlePlaceOrder = useCallback(
+    async (
+      orderData: Omit<PrintOrder, 'id' | 'token' | 'createdAt' | 'status' | 'printCost' | 'bindingCost' | 'totalCost'>
+    ): Promise<PrintOrder> => {
+      const created = await createOrderApi({
+        customerName: orderData.customerName,
+        customerPhone: orderData.customerPhone,
+        fileName: orderData.fileName,
+        fileSizeBytes: orderData.fileSizeBytes,
+        fileSourceLabel: orderData.fileSourceLabel,
+        fileId: orderData.fileId,
+        mimeType: orderData.mimeType,
+        pages: orderData.pages,
+        color: orderData.color,
+        sides: orderData.sides,
+        paperSize: orderData.paperSize,
+        binding: orderData.binding,
+        copies: orderData.copies,
+        instructions: orderData.instructions,
+        neededBy: orderData.neededBy,
+        qrCode: scannedShopCode,
+      });
+
+      setPlacedOrders((prev) => [created, ...prev]);
+      setActiveQueueCount((c) => c + 1);
+      return created;
+    },
+    [scannedShopCode]
+  );
+
+  const handleAdvanceOrder = useCallback(
+    async (orderId: string) => {
+      if (!ownerToken) return;
+      try {
+        await advanceOrderApi(ownerToken, orderId);
+        await syncOwnerOrders();
+      } catch {
+        void syncOwnerOrders();
+      }
+    },
+    [ownerToken, syncOwnerOrders]
+  );
+
+  const handleSaveRateCard = useCallback(
+    async (nextRateCard: RateCard) => {
+      if (!ownerToken) return;
+      const payload = await saveRateCardApi(ownerToken, nextRateCard);
+      setShop(payload.shop);
+      setRateCard(payload.rateCard);
+    },
+    [ownerToken]
+  );
+
+  const handleToggleCounterOpen = useCallback(async () => {
+    if (!ownerToken) return;
+    const payload = await toggleCounterApi(ownerToken, !shop.counterOpen);
+    setShop(payload.shop);
+    setRateCard(payload.rateCard);
+  }, [ownerToken, shop.counterOpen]);
+
+  const handleRegenerateQr = useCallback(async () => {
+    if (!ownerToken) return;
+    const payload = await regenerateQrApi(ownerToken);
+    setShop(payload.shop);
+    setRateCard(payload.rateCard);
+  }, [ownerToken]);
+
+  if (activeView === 'owner') {
+    return ownerToken && currentOwner ? (
+      <StaffDashboardView
+        owner={currentOwner}
+        ownerToken={ownerToken}
+        orders={ownerOrders}
+        rateCard={rateCard}
+        shop={shop}
+        onAdvanceOrder={(id) => void handleAdvanceOrder(id)}
+        onSaveRateCard={(rc) => void handleSaveRateCard(rc)}
+        onToggleCounterOpen={() => void handleToggleCounterOpen()}
+        onRegenerateQr={() => void handleRegenerateQr()}
+        onOpenCustomerOrder={(code) => navigateTo('customer', code ?? null)}
+        onOwnerLogout={handleOwnerLogout}
+      />
+    ) : (
+      <OwnerAuthGate
+        onAuthenticated={handleOwnerAuthenticated}
+        onBackToCustomer={() => navigateTo('customer')}
+      />
+    );
+  }
+
+  return (
+    <CustomerOrderView
+      activeQueueCount={activeQueueCount}
+      placedOrders={placedOrders}
+      rateCard={rateCard}
+      shop={shop}
+      scannedShopCode={scannedShopCode}
+      onPlaceOrder={handlePlaceOrder}
+      onOpenOwnerPortal={() => navigateTo('owner')}
+    />
+  );
+}

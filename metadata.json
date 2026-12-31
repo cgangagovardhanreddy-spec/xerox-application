@@ -1,0 +1,6 @@
+{
+  "name": "QuickCopy Express",
+  "description": "Print & binding counter order form and live shop staff queue dashboard with instant pricing, token tracking, permanent shop QR link, and rate card management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

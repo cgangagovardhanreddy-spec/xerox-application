@@ -1,0 +1,872 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { uploadDocumentFile } from '../lib/api';
+import { detectDocumentPages, formatFileSize } from '../lib/pdfPages';
+import {
+  BINDING_META,
+  calculateOrderCost,
+  formatINR,
+  ORDER_STATUS_META,
+} from '../lib/store';
+import type {
+  BindingType,
+  PrintColor,
+  PrintOrder,
+  PrintSides,
+  RateCard,
+  ShopSettings,
+} from '../types';
+
+interface CustomerOrderViewProps {
+  activeQueueCount: number;
+  placedOrders: PrintOrder[];
+  rateCard: RateCard;
+  shop: ShopSettings;
+  scannedShopCode: string | null;
+  onPlaceOrder: (
+    order: Omit<PrintOrder, 'id' | 'token' | 'createdAt' | 'status' | 'printCost' | 'bindingCost' | 'totalCost'>
+  ) => Promise<PrintOrder>;
+  onOpenOwnerPortal: () => void;
+}
+
+const BINDING_ORDER: BindingType[] = ['none', 'tape', 'spiral'];
+
+export function CustomerOrderView({
+  activeQueueCount,
+  placedOrders,
+  rateCard,
+  shop,
+  scannedShopCode,
+  onPlaceOrder,
+  onOpenOwnerPortal,
+}: CustomerOrderViewProps) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const confirmationRef = useRef<HTMLElement>(null);
+
+  const [fileName, setFileName] = useState('');
+  const [fileSizeBytes, setFileSizeBytes] = useState(0);
+  const [fileSourceLabel, setFileSourceLabel] = useState('');
+  const [fileId, setFileId] = useState<string | undefined>(undefined);
+  const [mimeType, setMimeType] = useState<string | undefined>(undefined);
+  const [isDetecting, setIsDetecting] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const [pages, setPages] = useState<number>(1);
+  const [pagesInput, setPagesInput] = useState<string>('1');
+  const [customerName, setCustomerName] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [color, setColor] = useState<PrintColor>('bw');
+  const [sides, setSides] = useState<PrintSides>('double');
+  const [binding, setBinding] = useState<BindingType>('none');
+  const [copies, setCopies] = useState<number>(1);
+  const [instructions, setInstructions] = useState('');
+  const [customDeadline, setCustomDeadline] = useState('');
+
+  const [formError, setFormError] = useState<string | null>(null);
+  const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const isInvalidQrLink =
+    Boolean(scannedShopCode) && scannedShopCode !== shop.qrCode;
+
+  const cost = useMemo(
+    () =>
+      calculateOrderCost(
+        { pages, color, sides, paperSize: 'A4', binding, copies },
+        rateCard
+      ),
+    [pages, color, sides, binding, copies, rateCard]
+  );
+
+  const placedOrder = useMemo(
+    () => (placedOrderId ? placedOrders.find((o) => o.id === placedOrderId) ?? null : null),
+    [placedOrders, placedOrderId]
+  );
+
+  const handleSelectedFile = async (file: File) => {
+    setFormError(null);
+    setFileName(file.name);
+    setFileSizeBytes(file.size);
+    setMimeType(file.type || undefined);
+    setIsDetecting(true);
+
+    try {
+      const [uploaded, result] = await Promise.all([
+        uploadDocumentFile(file),
+        detectDocumentPages(file),
+      ]);
+      setFileId(uploaded.id);
+      setFileSourceLabel(result.sourceLabel);
+      if (result.pages !== null) {
+        setPages(result.pages);
+        setPagesInput(String(result.pages));
+      }
+    } catch (err) {
+      setFileId(undefined);
+      const result = await detectDocumentPages(file);
+      setFileSourceLabel(result.sourceLabel);
+      if (result.pages !== null) {
+        setPages(result.pages);
+        setPagesInput(String(result.pages));
+      }
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : 'File could not be uploaded to the shop file database.'
+      );
+    } finally {
+      setIsDetecting(false);
+    }
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      void handleSelectedFile(file);
+    }
+    e.target.value = '';
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void handleSelectedFile(file);
+    }
+  };
+
+  const handlePagesChange = (raw: string) => {
+    setPagesInput(raw);
+    const parsed = parseInt(raw, 10);
+    if (!Number.isNaN(parsed) && parsed >= 1) {
+      setPages(Math.min(2000, parsed));
+    } else if (raw === '') {
+      setPages(1);
+    }
+  };
+
+  const handlePagesBlur = () => {
+    const clamped = Math.min(2000, Math.max(1, parseInt(pagesInput, 10) || 1));
+    setPages(clamped);
+    setPagesInput(String(clamped));
+  };
+
+  const handleSubmitOrder = async () => {
+    if (!shop.counterOpen) {
+      setFormError('The shop counter is temporarily paused. Please check with the desk.');
+      return;
+    }
+    if (isInvalidQrLink) {
+      setFormError('This QR link is no longer active. Please scan the latest QR code at the counter.');
+      return;
+    }
+    if (!fileId || !fileName) {
+      setFormError('Please upload your PDF or document before generating a token.');
+      return;
+    }
+    if (!customerName.trim()) {
+      setFormError('Please enter your name so the counter can call your token.');
+      return;
+    }
+    const digitsOnly = customerPhone.replace(/\D/g, '');
+    if (digitsOnly.length < 7) {
+      setFormError('Please enter a valid phone number.');
+      return;
+    }
+    let neededByIso: string | undefined;
+    if (customDeadline) {
+      const parsed = new Date(customDeadline);
+      if (Number.isNaN(parsed.getTime())) {
+        setFormError('Please select a valid print-before date and time.');
+        return;
+      }
+      if (parsed.getTime() < Date.now() - 60 * 1000) {
+        setFormError('Print-before time must be in the future.');
+        return;
+      }
+      neededByIso = parsed.toISOString();
+    }
+
+    setFormError(null);
+    setIsSubmitting(true);
+
+    try {
+      const created = await onPlaceOrder({
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        fileName,
+        fileSizeBytes,
+        fileSourceLabel,
+        fileId,
+        mimeType,
+        pages,
+        color,
+        sides,
+        paperSize: 'A4',
+        binding,
+        copies,
+        instructions: instructions.trim(),
+        neededBy: neededByIso,
+      });
+
+      setPlacedOrderId(created.id);
+      requestAnimationFrame(() => {
+        confirmationRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Could not place your order.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleKeySelect = (
+    e: React.KeyboardEvent,
+    callback: () => void
+  ) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      callback();
+    }
+  };
+
+  const bwSingleLabel = formatINR(rateCard.bwSingle);
+  const bwDoubleLabel = formatINR(rateCard.bwDouble, rateCard.bwDouble % 1 !== 0);
+  const colorSingleLabel = formatINR(rateCard.colorSingle);
+  const colorDoubleLabel = formatINR(rateCard.colorDouble, rateCard.colorDouble % 1 !== 0);
+
+  return (
+    <div className="min-h-screen max-w-md mx-auto bg-light-surface flex flex-col border-x border-light-outline-variant/40">
+      {/* Top App Header */}
+      <header className="sticky top-0 z-20 bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm">
+        <div className="flex items-center gap-gutter-sm min-w-0">
+          <div className="w-9 h-9 rounded-sm bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+              print
+            </span>
+          </div>
+          <div className="min-w-0">
+            <h1 className="font-headline text-title-lg text-light-on-surface truncate">
+              {shop.shopName}
+            </h1>
+            <p className="font-body text-label-sm text-light-on-surface-variant truncate">
+              Counter Pickup · No Online Payment
+            </p>
+          </div>
+        </div>
+        <span
+          className="shrink-0 px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container border border-light-outline-variant font-mono text-mono-sm text-light-on-surface tabular-nums whitespace-nowrap"
+        >
+          Queue: {activeQueueCount}
+        </span>
+      </header>
+
+      {/* Main Form Content */}
+      <main className="flex-1 px-gutter-md py-gutter-md pb-44 flex flex-col gap-gutter-lg">
+        {/* Status Warnings (Inactive QR / Counter Closed) */}
+        {isInvalidQrLink && (
+          <div
+            role="alert"
+            className="bg-light-error-container border border-light-error rounded p-gutter-md flex items-start gap-gutter-sm"
+          >
+            <span className="material-symbols-outlined text-light-error text-title-lg shrink-0" aria-hidden="true">
+              qr_code_2
+            </span>
+            <div className="flex flex-col gap-gutter-xs">
+              <p className="font-body text-label-lg text-light-on-error-container">
+                Outdated QR Code ({scannedShopCode})
+              </p>
+              <p className="font-body text-body-md text-light-on-error-container">
+                The shop has regenerated its QR code. Please scan the latest QR poster at the counter to submit an order.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {!shop.counterOpen && (
+          <div
+            role="status"
+            className="bg-warning-container border border-warning/40 rounded p-gutter-md flex items-start gap-gutter-sm"
+          >
+            <span className="material-symbols-outlined text-warning text-title-lg shrink-0" aria-hidden="true">
+              pause_circle
+            </span>
+            <div>
+              <p className="font-body text-label-lg text-on-warning-container">
+                Counter Temporarily Paused
+              </p>
+              <p className="font-body text-body-md text-on-warning-container">
+                You can prepare your order below. Submitting resumes once the counter reopens.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Section 1: Document Upload & Auto Page Count */}
+        <section aria-labelledby="upload-heading" className="flex flex-col gap-gutter-sm">
+          <div className="flex items-baseline justify-between gap-gutter-sm">
+            <h2 id="upload-heading" className="font-headline text-headline-md text-light-on-surface">
+              1. Upload Document
+            </h2>
+            <span className="font-body text-label-sm text-light-on-surface-variant whitespace-nowrap">
+              PDF, DOCX, JPG, PNG
+            </span>
+          </div>
+
+          {/* Dropzone + Uploaded File State */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            className={`bg-light-surface-container-lowest border-2 border-dashed rounded p-gutter-md flex flex-col gap-gutter-sm transition-colors duration-100 ${
+              isDragging ? 'border-light-primary bg-light-surface-container-low' : 'border-light-outline'
+            }`}
+          >
+            {fileName ? (
+              <div className="flex items-start justify-between gap-gutter-sm">
+                <div className="flex items-center gap-gutter-sm min-w-0">
+                  <div className="w-10 h-10 rounded-sm bg-light-primary-container text-light-on-primary-container flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                      {mimeType?.startsWith('image/') ? 'image' : 'description'}
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-body text-title-md text-light-on-surface truncate" title={fileName}>
+                      {fileName}
+                    </p>
+                    <p className="font-body text-label-sm text-light-on-surface-variant">
+                      {formatFileSize(fileSizeBytes)} · {isDetecting ? 'Detecting pages...' : fileSourceLabel}
+                    </p>
+                  </div>
+                </div>
+                <label className="shrink-0 cursor-pointer px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high transition-colors duration-100 whitespace-nowrap">
+                  <span>Change</span>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png"
+                    onChange={handleFileInputChange}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-gutter-sm py-gutter-xs">
+                <div className="flex items-center gap-gutter-sm min-w-0">
+                  <div className="w-10 h-10 rounded-sm bg-light-surface-container text-light-on-surface-variant flex items-center justify-center shrink-0">
+                    <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                      upload_file
+                    </span>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="font-body text-title-md text-light-on-surface">
+                      Select a document to print
+                    </p>
+                    <p className="font-body text-label-sm text-light-on-surface-variant">
+                      Drop your file here or choose from device (max 15 MB)
+                    </p>
+                  </div>
+                </div>
+                <label className="shrink-0 cursor-pointer px-gutter-sm py-gutter-xs rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-sm hover:bg-light-primary-container transition-colors duration-100 whitespace-nowrap">
+                  <span>Choose File</span>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png"
+                    onChange={handleFileInputChange}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* Detected / Manual Page Count Row */}
+            <div className="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between gap-gutter-md">
+              <div className="flex items-center gap-gutter-xs">
+                <span
+                  className={`material-symbols-outlined text-title-md ${fileName ? 'text-success' : 'text-light-on-surface-variant'}`}
+                  aria-hidden="true"
+                >
+                  {fileName ? 'check_circle' : 'description'}
+                </span>
+                <span className="font-body text-body-md text-light-on-surface">
+                  {fileName ? 'Detected Pages' : 'Page Count'}
+                </span>
+              </div>
+              <div className="flex items-center gap-gutter-xs">
+                <label htmlFor="page-count-input" className="sr-only">
+                  Page count
+                </label>
+                <input
+                  id="page-count-input"
+                  type="number"
+                  min={1}
+                  max={2000}
+                  value={pagesInput}
+                  onChange={(e) => handlePagesChange(e.target.value)}
+                  onBlur={handlePagesBlur}
+                  className="w-20 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-light-on-surface text-right tabular-nums focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                />
+                <span className="font-body text-label-sm text-light-on-surface-variant">
+                  {pages === 1 ? 'page' : 'pages'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Customer Details */}
+          <div className="grid grid-cols-1 gap-gutter-sm pt-gutter-xs">
+            <label className="flex flex-col gap-gutter-xs w-full">
+              <span className="font-body text-label-lg text-light-on-surface">Customer Name</span>
+              <input
+                id="customer-name"
+                type="text"
+                value={customerName}
+                onChange={(e) => {
+                  setCustomerName(e.target.value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder="Enter your full name"
+                className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface placeholder:text-light-on-surface-variant border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+              />
+            </label>
+
+            <label className="flex flex-col gap-gutter-xs w-full">
+              <span className="font-body text-label-lg text-light-on-surface">Phone Number</span>
+              <div className="relative flex items-center">
+                <span
+                  className="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant text-title-lg pointer-events-none"
+                  aria-hidden="true"
+                >
+                  call
+                </span>
+                <input
+                  id="customer-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  value={customerPhone}
+                  onChange={(e) => {
+                    setCustomerPhone(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
+                  placeholder="Enter 10-digit mobile number"
+                  className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface placeholder:text-light-on-surface-variant border border-light-outline font-mono text-mono-md focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                />
+              </div>
+            </label>
+          </div>
+        </section>
+
+        {/* Section 2: Print Preferences */}
+        <section aria-labelledby="print-prefs-heading" className="flex flex-col gap-gutter-md">
+          <h2 id="print-prefs-heading" className="font-headline text-headline-md text-light-on-surface">
+            2. Print Preferences
+          </h2>
+
+          {/* Print Color */}
+          <div className="flex flex-col gap-gutter-xs">
+            <span className="font-body text-label-lg text-light-on-surface">Print Color</span>
+            <div className="grid grid-cols-2 gap-gutter-sm" role="radiogroup" aria-label="Print Color">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={color === 'bw'}
+                onClick={() => setColor('bw')}
+                className={`px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-lowest text-left flex flex-col gap-gutter-xs transition-colors duration-100 ${
+                  color === 'bw'
+                    ? 'border-2 border-light-primary'
+                    : 'border border-light-outline-variant hover:border-light-outline'
+                }`}
+              >
+                <span className="font-body text-title-md text-light-on-surface">Black &amp; White</span>
+                <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                  {bwSingleLabel}/pg · {bwDoubleLabel}/pg back
+                </span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={color === 'color'}
+                onClick={() => setColor('color')}
+                className={`px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-lowest text-left flex flex-col gap-gutter-xs transition-colors duration-100 ${
+                  color === 'color'
+                    ? 'border-2 border-light-primary'
+                    : 'border border-light-outline-variant hover:border-light-outline'
+                }`}
+              >
+                <span className="font-body text-title-md text-light-on-surface">Full Color</span>
+                <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                  {colorSingleLabel}/pg · {colorDoubleLabel}/pg back
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Print Sides */}
+          <div className="flex flex-col gap-gutter-xs">
+            <span className="font-body text-label-lg text-light-on-surface">Print Sides</span>
+            <div className="grid grid-cols-2 gap-gutter-sm" role="radiogroup" aria-label="Print Sides">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={sides === 'single'}
+                onClick={() => setSides('single')}
+                className={`px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-lowest text-left flex flex-col gap-gutter-xs transition-colors duration-100 ${
+                  sides === 'single'
+                    ? 'border-2 border-light-primary'
+                    : 'border border-light-outline-variant hover:border-light-outline'
+                }`}
+              >
+                <span className="font-body text-title-md text-light-on-surface">Single-Sided</span>
+                <span className="font-body text-label-sm text-light-on-surface-variant">
+                  One side per sheet
+                </span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={sides === 'double'}
+                onClick={() => setSides('double')}
+                className={`px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-lowest text-left flex flex-col gap-gutter-xs transition-colors duration-100 ${
+                  sides === 'double'
+                    ? 'border-2 border-light-primary'
+                    : 'border border-light-outline-variant hover:border-light-outline'
+                }`}
+              >
+                <span className="font-body text-title-md text-light-on-surface">Double-Sided</span>
+                <span className="font-body text-label-sm text-light-on-surface-variant">
+                  Back-to-back
+                </span>
+              </button>
+            </div>
+          </div>
+
+        </section>
+
+        {/* Section 3: Binding & Finishing (Optional) */}
+        <section aria-labelledby="binding-heading" className="flex flex-col gap-gutter-sm">
+          <div className="flex flex-col gap-0.5">
+            <h2 id="binding-heading" className="font-headline text-headline-md text-light-on-surface">
+              3. Binding &amp; Finishing{' '}
+              <span className="font-body text-label-sm text-light-on-surface-variant font-normal">
+                (Optional)
+              </span>
+            </h2>
+            <p className="font-body text-body-md text-light-on-surface-variant">
+              Leave as No Binding for loose sheets (₹0), or add binding if needed.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-gutter-sm" role="radiogroup" aria-label="Binding Options">
+            {BINDING_ORDER.map((type) => {
+              const meta = BINDING_META[type];
+              const price = rateCard.binding[type];
+              const selected = binding === type;
+              return (
+                <div
+                  key={type}
+                  role="radio"
+                  aria-checked={selected}
+                  tabIndex={0}
+                  onClick={() => setBinding(type)}
+                  onKeyDown={(e) => handleKeySelect(e, () => setBinding(type))}
+                  className={`bg-light-surface-container-lowest rounded p-gutter-md flex items-center justify-between gap-gutter-sm cursor-pointer transition-colors duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary ${
+                    selected
+                      ? 'border-2 border-light-primary'
+                      : 'border border-light-outline-variant hover:border-light-outline'
+                  }`}
+                >
+                  <div className="flex flex-col gap-gutter-xs min-w-0">
+                    <div className="flex items-center gap-gutter-sm flex-wrap">
+                      <h3 className="font-body text-title-md text-light-on-surface">{meta.name}</h3>
+                      {meta.popular && (
+                        <span className="px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-body text-label-sm">
+                          POPULAR
+                        </span>
+                      )}
+                    </div>
+                    <p className="font-body text-body-md text-light-on-surface-variant">
+                      {meta.description}
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 font-mono text-mono-md tabular-nums ${
+                      selected && price > 0
+                        ? 'text-light-primary'
+                        : price === 0
+                          ? 'text-light-on-surface-variant'
+                          : 'text-light-on-surface'
+                    }`}
+                  >
+                    {price === 0 ? '₹0' : `+${formatINR(price)}/copy`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Section 4: Copies & Special Instructions */}
+        <section aria-labelledby="copies-heading" className="flex flex-col gap-gutter-md">
+          <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div>
+              <h2 id="copies-heading" className="font-body text-title-md text-light-on-surface">
+                Number of Copies
+              </h2>
+              <p className="font-body text-label-sm text-light-on-surface-variant">
+                {binding === 'none' ? 'Applies to print copies' : 'Applies to print & binding'}
+              </p>
+            </div>
+            <div className="flex items-center gap-gutter-sm">
+              <button
+                type="button"
+                aria-label="Decrease copies"
+                onClick={() => setCopies((c) => Math.max(1, c - 1))}
+                disabled={copies <= 1}
+                className="inline-flex items-center justify-center w-10 h-10 rounded-sm bg-light-surface-container-low text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-100"
+              >
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  remove
+                </span>
+              </button>
+              <span className="w-8 text-center font-mono text-mono-lg text-light-on-surface tabular-nums">
+                {copies}
+              </span>
+              <button
+                type="button"
+                aria-label="Increase copies"
+                onClick={() => setCopies((c) => Math.min(200, c + 1))}
+                className="inline-flex items-center justify-center w-10 h-10 rounded-sm bg-light-surface-container-low text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container transition-colors duration-100"
+              >
+                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                  add
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Print Before / Priority Time */}
+          <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col gap-gutter-sm">
+            <div className="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <h3 className="font-body text-title-md text-light-on-surface">
+                  Print Before Time (Optional)
+                </h3>
+                <p className="font-body text-label-sm text-light-on-surface-variant">
+                  Select the date and time you need your print ready before.
+                </p>
+              </div>
+              {customDeadline && (
+                <button
+                  type="button"
+                  onClick={() => setCustomDeadline('')}
+                  className="shrink-0 font-body text-label-sm text-light-on-surface-variant hover:text-light-primary whitespace-nowrap"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <input
+              type="datetime-local"
+              aria-label="Choose print-before date and time"
+              value={customDeadline}
+              onChange={(e) => {
+                setCustomDeadline(e.target.value);
+                if (formError) setFormError(null);
+              }}
+              className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-mono text-mono-md focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+            />
+            {customDeadline && (() => {
+              const previewDate = new Date(customDeadline);
+              if (Number.isNaN(previewDate.getTime())) return null;
+              const now = new Date();
+              const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+              const dayLabel =
+                previewDate.toDateString() === now.toDateString()
+                  ? 'Today'
+                  : previewDate.toDateString() === tomorrow.toDateString()
+                    ? 'Tomorrow'
+                    : previewDate.toLocaleDateString('en-IN', {
+                        weekday: 'short',
+                        day: 'numeric',
+                        month: 'short',
+                      });
+              const timeLabel = previewDate.toLocaleTimeString('en-IN', {
+                hour: 'numeric',
+                minute: '2-digit',
+                hour12: true,
+              });
+              return (
+                <p className="font-mono text-mono-sm text-light-primary">
+                  Owner will see priority: print before {dayLabel}, {timeLabel}
+                </p>
+              );
+            })()}
+          </div>
+
+          <label className="flex flex-col gap-gutter-xs">
+            <span className="font-body text-label-lg text-light-on-surface">
+              Special Instructions (Optional)
+            </span>
+            <textarea
+              id="special-instructions"
+              rows={2}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="e.g., Print page 1 in color, rest B&W. Use black tape for spine."
+              className="w-full px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-lowest text-light-on-surface placeholder:text-light-on-surface-variant border border-light-outline font-body text-body-md focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+            />
+          </label>
+        </section>
+
+        {/* Inline Form Validation Error */}
+        {formError && (
+          <div
+            role="alert"
+            className="bg-light-error-container border border-light-error rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-light-on-error-container"
+          >
+            {formError}
+          </div>
+        )}
+
+        {/* Inline Confirmation Card (shown after generating order token) */}
+        {placedOrder && (
+          <section
+            ref={confirmationRef}
+            aria-live="polite"
+            className="bg-light-surface-container-lowest border-2 border-light-primary rounded p-gutter-md flex flex-col gap-gutter-sm"
+          >
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <span
+                className={`px-gutter-sm py-gutter-xs rounded-full font-body text-label-sm ${
+                  ORDER_STATUS_META[placedOrder.status].pillClass
+                }`}
+              >
+                Order Placed · {ORDER_STATUS_META[placedOrder.status].label}
+              </span>
+              <span className="font-mono text-mono-lg text-light-primary tabular-nums">
+                {placedOrder.token}
+              </span>
+            </div>
+
+            <p className="font-body text-body-md text-light-on-surface">
+              Show token <strong className="font-mono">{placedOrder.token}</strong> at the counter.{' '}
+              {ORDER_STATUS_META[placedOrder.status].customerNote}
+            </p>
+
+            {placedOrder.neededBy && (
+              <p className="font-mono text-mono-sm text-light-primary">
+                Requested print before:{' '}
+                {new Date(placedOrder.neededBy).toLocaleString('en-IN', {
+                  weekday: 'short',
+                  day: 'numeric',
+                  month: 'short',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                  hour12: true,
+                })}
+              </p>
+            )}
+
+            {/* Step Tracker */}
+            <div className="grid grid-cols-4 gap-1 pt-gutter-xs" aria-label="Order progress">
+              {(['pending', 'printing', 'ready', 'completed'] as const).map((step, idx) => {
+                const orderIdx = ['pending', 'printing', 'ready', 'completed'].indexOf(
+                  placedOrder.status
+                );
+                const active = idx <= orderIdx;
+                return (
+                  <div key={step} className="flex flex-col gap-1">
+                    <div
+                      className={`h-1.5 rounded-full transition-colors duration-200 ${
+                        active ? 'bg-light-primary' : 'bg-light-surface-container-high'
+                      }`}
+                    />
+                    <span
+                      className={`font-body text-[11px] truncate ${
+                        active ? 'text-light-on-surface font-semibold' : 'text-light-on-surface-variant'
+                      }`}
+                    >
+                      {ORDER_STATUS_META[step].shortLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+              <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
+                {placedOrder.pages}p · {placedOrder.copies}x · {formatINR(placedOrder.totalCost, true)}
+              </span>
+              <span className="font-body text-label-sm text-light-on-surface-variant whitespace-nowrap">
+                Pay at counter on pickup
+              </span>
+            </div>
+          </section>
+        )}
+
+        {/* Subtle separate link to the dedicated Owner Page */}
+        <div className="pt-gutter-md border-t border-light-outline-variant/60 flex items-center justify-between gap-gutter-sm">
+          <span className="font-body text-label-sm text-light-on-surface-variant">
+            No login required to order
+          </span>
+          <a
+            href="/owner"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenOwnerPortal();
+            }}
+            className="font-body text-label-sm text-light-on-surface-variant hover:text-light-primary transition-colors duration-100 whitespace-nowrap"
+          >
+            Owner Login →
+          </a>
+        </div>
+      </main>
+
+      {/* Sticky Bottom Live Price Calculator Bar */}
+      <footer className="fixed bottom-0 left-0 right-0 z-30 max-w-md mx-auto bg-light-surface-container-lowest border-t-2 border-light-outline-variant px-gutter-md py-gutter-md flex flex-col gap-gutter-sm">
+        <div className="grid grid-cols-3 gap-gutter-xs text-left">
+          <div>
+            <span className="block font-body text-label-sm text-light-on-surface-variant">
+              Printing
+            </span>
+            <span className="font-mono text-mono-md text-light-on-surface tabular-nums">
+              {formatINR(cost.printCost, true)}
+            </span>
+          </div>
+          <div>
+            <span className="block font-body text-label-sm text-light-on-surface-variant">
+              Binding
+            </span>
+            <span className="font-mono text-mono-md text-light-on-surface tabular-nums">
+              {formatINR(cost.bindingCost, true)}
+            </span>
+          </div>
+          <div className="text-right">
+            <span className="block font-body text-label-sm text-light-on-surface-variant">
+              Pay at Counter
+            </span>
+            <span className="font-mono text-mono-lg text-light-primary tabular-nums">
+              {formatINR(cost.totalCost, true)}
+            </span>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleSubmitOrder()}
+          disabled={isInvalidQrLink || isSubmitting}
+          className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-lg transition-colors duration-100 hover:bg-light-primary-container disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary"
+        >
+          <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+            confirmation_number
+          </span>
+          <span>{isSubmitting ? 'Placing Order...' : 'Generate Order Token'}</span>
+        </button>
+      </footer>
+    </div>
+  );
+}
