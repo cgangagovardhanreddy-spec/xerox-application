@@ -15,6 +15,7 @@ import {
   initDatabase,
   ordersDb,
   ownersDb,
+  purgeAllOrdersAndFiles,
   purgeExpiredPaidFiles,
   resetCompletedOrdersData,
   sessionsDb,
@@ -539,6 +540,20 @@ async function startServer(): Promise<void> {
     wrapAsync(async (_req, res) => {
       const overview = await getHostOverview();
       res.json(overview);
+    })
+  );
+
+  app.post(
+    '/api/host/purge-orders',
+    requireHost,
+    wrapAsync(async (_req, res) => {
+      const result = await purgeAllOrdersAndFiles();
+      const overview = await getHostOverview();
+      res.json({
+        deletedOrders: result.deletedOrders,
+        deletedFiles: result.deletedFiles,
+        overview,
+      });
     })
   );
 

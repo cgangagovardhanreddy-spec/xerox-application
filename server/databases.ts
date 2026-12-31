@@ -1078,6 +1078,51 @@ export const hostSessionsDb = {
   },
 };
 
+/**
+ * Permanently deletes ALL previous orders, uploaded file metadata, disk binaries,
+ * and token counters (used by the Host Admin Console for a clean reset).
+ * Keeps owner accounts, host account, shop settings, and rate card intact.
+ */
+export async function purgeAllOrdersAndFiles(): Promise<{
+  deletedOrders: number;
+  deletedFiles: number;
+}> {
+  const client = await pool.connect();
+  const storedNamesToDelete: string[] = [];
+  let deletedOrders = 0;
+
+  try {
+    await client.query('BEGIN');
+
+    const filesRes = await client.query('SELECT stored_name FROM quickcopy.uploaded_files');
+    for (const row of filesRes.rows) {
+      if (row.stored_name) {
+        storedNamesToDelete.push(String(row.stored_name));
+      }
+    }
+
+    const delOrders = await client.query('DELETE FROM quickcopy.orders');
+    deletedOrders = delOrders.rowCount ?? 0;
+
+    await client.query('DELETE FROM quickcopy.uploaded_files');
+    await client.query('DELETE FROM quickcopy.token_counters');
+    await client.query("UPDATE quickcopy.shop_settings SET last_weekly_reset_key = '' WHERE id = 1");
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  for (const storedName of storedNamesToDelete) {
+    filesDb.deleteStoredBinary(storedName);
+  }
+
+  return { deletedOrders, deletedFiles: storedNamesToDelete.length };
+}
+
 export async function getHostOverview(): Promise<HostOverviewPayload> {
   const [host, dbSizeRes, shopRes, ownersRes, orderStatsRes, filesRes] = await Promise.all([
     hostDb.get(),

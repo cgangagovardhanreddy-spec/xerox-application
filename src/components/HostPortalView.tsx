@@ -3,6 +3,7 @@ import {
   fetchHostOverview,
   loginHostAccount,
   logoutHostAccount,
+  purgeAllHostOrders,
   updateHostCredentials,
 } from '../lib/api';
 import type { HostOverviewPayload } from '../types';
@@ -51,6 +52,12 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
   const [credError, setCredError] = useState<string | null>(null);
   const [credSuccess, setCredSuccess] = useState<string | null>(null);
   const [savingCreds, setSavingCreds] = useState(false);
+
+  // Purge all previous orders & files state
+  const [confirmingPurge, setConfirmingPurge] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeMsg, setPurgeMsg] = useState<string | null>(null);
+  const [purgeErr, setPurgeErr] = useState<string | null>(null);
 
   const loadOverview = useCallback(async (token: string) => {
     try {
@@ -150,6 +157,27 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
       );
     } finally {
       setSavingCreds(false);
+    }
+  };
+
+  const handleConfirmPurgeAll = async () => {
+    if (!hostToken) return;
+    setPurgeErr(null);
+    setPurgeMsg(null);
+    setPurging(true);
+    try {
+      const res = await purgeAllHostOrders(hostToken);
+      setOverview(res.overview);
+      setConfirmingPurge(false);
+      setPurgeMsg(
+        `Deleted ${res.deletedOrders} order(s) and ${res.deletedFiles} uploaded file(s) permanently. Token counter reset to #XRX-001.`
+      );
+    } catch (err) {
+      setPurgeErr(
+        err instanceof Error ? err.message : 'Could not delete previous data.'
+      );
+    } finally {
+      setPurging(false);
     }
   };
 
@@ -384,7 +412,55 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
                 Database space used (in MB) shown right beside each shop name.
               </p>
             </div>
+            {!confirmingPurge ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmingPurge(true);
+                  setPurgeErr(null);
+                  setPurgeMsg(null);
+                }}
+                className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest border border-light-error text-light-error font-body text-label-sm hover:bg-light-error-container/40 transition-colors duration-100 whitespace-nowrap"
+              >
+                <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
+                  delete_forever
+                </span>
+                <span>Delete All Orders &amp; Files</span>
+              </button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-gutter-xs">
+                <span className="font-body text-label-sm text-light-error">
+                  Permanently wipe ALL orders, files &amp; reset tokens?
+                </span>
+                <button
+                  type="button"
+                  disabled={purging}
+                  onClick={() => void handleConfirmPurgeAll()}
+                  className="px-gutter-sm py-gutter-xs rounded-sm bg-light-error text-white font-body text-label-sm hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {purging ? 'Deleting...' : 'Confirm Delete All'}
+                </button>
+                <button
+                  type="button"
+                  disabled={purging}
+                  onClick={() => setConfirmingPurge(false)}
+                  className="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant text-light-on-surface font-body text-label-sm whitespace-nowrap"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </header>
+          {purgeMsg && (
+            <p role="status" className="mx-gutter-md mt-gutter-sm bg-success-container border border-success/30 rounded-sm px-gutter-sm py-gutter-xs font-body text-label-sm text-on-success-container">
+              {purgeMsg}
+            </p>
+          )}
+          {purgeErr && (
+            <p role="alert" className="mx-gutter-md mt-gutter-sm bg-light-error-container border border-light-error rounded-sm px-gutter-sm py-gutter-xs font-body text-label-sm text-light-on-error-container">
+              {purgeErr}
+            </p>
+          )}
 
           <div className="w-full overflow-x-auto">
             <table className="w-full text-left border-collapse">

@@ -286,6 +286,27 @@ export async function fetchHostOverview(hostToken: string): Promise<HostOverview
   return (await response.json()) as HostOverviewPayload;
 }
 
+export async function purgeAllHostOrders(
+  hostToken: string
+): Promise<{
+  deletedOrders: number;
+  deletedFiles: number;
+  overview: HostOverviewPayload;
+}> {
+  const response = await fetch('/api/host/purge-orders', {
+    method: 'POST',
+    headers: ownerHeaders(hostToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not delete previous data.'));
+  }
+  return (await response.json()) as {
+    deletedOrders: number;
+    deletedFiles: number;
+    overview: HostOverviewPayload;
+  };
+}
+
 export async function updateHostCredentials(
   hostToken: string,
   payload: {

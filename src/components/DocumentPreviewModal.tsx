@@ -107,18 +107,18 @@ export function DocumentPreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-light-on-background/50 flex items-center justify-center p-gutter-md"
+      className="fixed inset-0 z-50 bg-light-on-background/60 flex items-center justify-center p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="preview-modal-title"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl max-h-[90vh] bg-light-surface-container-lowest border border-light-outline-variant rounded flex flex-col overflow-hidden"
+        className="w-[94vw] h-[92vh] max-w-none bg-light-surface-container-lowest border border-light-outline-variant rounded-md flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <header className="px-gutter-lg py-gutter-md border-b border-light-outline-variant flex items-start justify-between gap-gutter-md">
+        <header className="px-gutter-md py-gutter-sm border-b border-light-outline-variant flex items-center justify-between gap-gutter-md shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-gutter-sm flex-wrap">
               <span className="font-mono text-mono-md text-light-primary tabular-nums">
@@ -145,9 +145,9 @@ export function DocumentPreviewModal({
         </header>
 
         {/* Preview Body */}
-        <div className="flex-1 overflow-y-auto p-gutter-lg bg-light-surface flex flex-col gap-gutter-md">
-          {/* Print Specs Summary Strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md">
+        <div className="flex-1 min-h-0 overflow-hidden p-gutter-sm sm:p-gutter-md bg-light-surface flex flex-col gap-gutter-sm">
+          {/* Compact Print Specs Strip */}
+          <div className="shrink-0 grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm bg-light-surface-container-lowest border border-light-outline-variant rounded px-gutter-md py-gutter-xs">
             <div>
               <span className="block font-body text-label-sm text-light-on-surface-variant">Pages &amp; Copies</span>
               <span className="font-mono text-mono-md text-light-on-surface tabular-nums">
@@ -175,11 +175,11 @@ export function DocumentPreviewModal({
           </div>
 
           {order.instructions && (
-            <div className="bg-warning-container/60 border border-warning/30 rounded px-gutter-md py-gutter-sm">
-              <span className="block font-body text-label-sm text-on-warning-container">
-                Customer Instructions
+            <div className="shrink-0 bg-warning-container/60 border border-warning/30 rounded px-gutter-md py-1.5 flex items-center gap-gutter-sm">
+              <span className="font-body text-label-sm text-on-warning-container shrink-0">
+                Note:
               </span>
-              <p className="font-body text-body-md text-on-warning-container">
+              <p className="font-body text-body-md text-on-warning-container truncate">
                 {order.instructions}
               </p>
             </div>
@@ -188,7 +188,7 @@ export function DocumentPreviewModal({
           {errorMsg && (
             <p
               role="alert"
-              className="bg-light-error-container border border-light-error rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-light-on-error-container"
+              className="shrink-0 bg-light-error-container border border-light-error rounded-sm px-gutter-md py-gutter-xs font-body text-body-md text-light-on-error-container"
             >
               {errorMsg}
             </p>
@@ -197,25 +197,25 @@ export function DocumentPreviewModal({
           {downloadedNotice && (
             <div
               role="status"
-              className="bg-success-container border border-success/30 rounded px-gutter-md py-gutter-sm flex items-center gap-gutter-xs font-body text-label-lg text-on-success-container"
+              className="shrink-0 bg-success-container border border-success/30 rounded px-gutter-md py-gutter-xs flex items-center gap-gutter-xs font-body text-label-sm text-on-success-container"
             >
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 check_circle
               </span>
-              <span>{order.fileName} downloaded directly to your laptop.</span>
+              <span>{order.fileName} downloaded directly to your device.</span>
             </div>
           )}
 
           {loading ? (
-            <div className="h-64 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-center font-body text-body-md text-light-on-surface-variant">
+            <div className="flex-1 min-h-0 rounded border border-light-outline-variant bg-light-surface-container-lowest flex items-center justify-center font-body text-body-md text-light-on-surface-variant">
               Loading document preview...
             </div>
           ) : objectUrl && isImage ? (
-            <div className="rounded border border-light-outline-variant bg-light-surface-container-lowest p-gutter-md flex items-center justify-center">
+            <div className="flex-1 min-h-0 rounded border border-light-outline-variant bg-light-surface-container-lowest p-gutter-sm flex items-center justify-center overflow-auto">
               <img
                 src={objectUrl}
                 alt={order.fileName}
-                className="max-h-[45vh] w-auto object-contain rounded-sm"
+                className="max-h-full max-w-full w-auto object-contain rounded-sm"
               />
             </div>
           ) : objectUrl && isPdf ? (
@@ -223,7 +223,7 @@ export function DocumentPreviewModal({
               ref={iframeRef}
               src={objectUrl}
               title={`PDF Preview — ${order.fileName}`}
-              className="w-full h-[48vh] rounded border border-light-outline-variant bg-white"
+              className="flex-1 min-h-0 w-full h-full rounded border border-light-outline-variant bg-white"
             />
           ) : (
             <div className="rounded border border-dashed border-light-outline bg-light-surface-container-lowest p-gutter-lg flex flex-col gap-gutter-sm">
@@ -265,7 +265,7 @@ export function DocumentPreviewModal({
         </div>
 
         {/* Footer Actions */}
-        <footer className="px-gutter-lg py-gutter-md border-t border-light-outline-variant flex items-center justify-end gap-gutter-sm bg-light-surface-container-lowest">
+        <footer className="shrink-0 px-gutter-md py-gutter-sm border-t border-light-outline-variant flex items-center justify-end gap-gutter-sm bg-light-surface-container-lowest">
           {order.fileId && ownerToken && (
             <button
               type="button"
