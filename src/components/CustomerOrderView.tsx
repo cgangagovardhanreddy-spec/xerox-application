@@ -28,14 +28,31 @@ interface CustomerOrderViewProps {
   onStartNewOrder: () => void;
 }
 
-interface SavedCustomerDraft {
+interface UploadItem {
+  localId: string;
   fileName: string;
   fileSizeBytes: number;
-  fileSourceLabel: string;
-  fileId?: string;
   mimeType?: string;
+  fileId?: string;
   pages: number;
   pagesInput: string;
+  sourceLabel: string;
+  isDetecting: boolean;
+  isUploading: boolean;
+  uploadProgress: number;
+  uploadError: string | null;
+}
+
+interface SavedCustomerDraft {
+  items: Array<{
+    localId: string;
+    fileName: string;
+    fileSizeBytes: number;
+    mimeType?: string;
+    fileId: string;
+    pages: number;
+    sourceLabel: string;
+  }>;
   customerName: string;
   customerPhone: string;
   color: PrintColor;
@@ -46,8 +63,12 @@ interface SavedCustomerDraft {
   customDeadline: string;
 }
 
+const MAX_FILES = 9;
+const MAX_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB total across all files
+const BINDING_ORDER: BindingType[] = ['none', 'tape', 'spiral'];
+
 function getDraftStorageKey(shopCode: string | null): string {
-  return `quickcopy_customer_draft_${shopCode || 'default'}`;
+  return `quickcopy_customer_draft_v2_${shopCode || 'default'}`;
 }
 
 function loadDraft(shopCode: string | null): Partial<SavedCustomerDraft> {
@@ -76,7 +97,9 @@ function clearDraft(shopCode: string | null): void {
   }
 }
 
-const BINDING_ORDER: BindingType[] = ['none', 'tape', 'spiral'];
+function letterForIndex(index: number): string {
+  return String.fromCharCode(65 + index); // A..I
+}
 
 export function CustomerOrderView({
   activeQueueCount,
@@ -89,21 +112,25 @@ export function CustomerOrderView({
 }: CustomerOrderViewProps) {
   const initialDraft = useMemo(() => loadDraft(scannedShopCode), [scannedShopCode]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const uploadAttemptRef = useRef(0);
 
-  const [fileName, setFileName] = useState(initialDraft.fileName ?? '');
-  const [fileSizeBytes, setFileSizeBytes] = useState(initialDraft.fileSizeBytes ?? 0);
-  const [fileSourceLabel, setFileSourceLabel] = useState(initialDraft.fileSourceLabel ?? '');
-  const [fileId, setFileId] = useState<string | undefined>(initialDraft.fileId);
-  const [mimeType, setMimeType] = useState<string | undefined>(initialDraft.mimeType);
-  const [isDetecting, setIsDetecting] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(initialDraft.fileId ? 100 : 0);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadItems, setUploadItems] = useState<UploadItem[]>(() =>
+    (initialDraft.items ?? []).slice(0, MAX_FILES).map((item) => ({
+      localId: item.localId,
+      fileName: item.fileName,
+      fileSizeBytes: item.fileSizeBytes,
+      mimeType: item.mimeType,
+      fileId: item.fileId,
+      pages: Math.max(1, item.pages || 1),
+      pagesInput: String(Math.max(1, item.pages || 1)),
+      sourceLabel: item.sourceLabel || 'Uploaded',
+      isDetecting: false,
+      isUploading: false,
+      uploadProgress: 100,
+      uploadError: null,
+    }))
+  );
   const [isDragging, setIsDragging] = useState(false);
 
-  const [pages, setPages] = useState<number>(initialDraft.pages ?? 1);
-  const [pagesInput, setPagesInput] = useState<string>(initialDraft.pagesInput ?? '1');
   const [customerName, setCustomerName] = useState(initialDraft.customerName ?? '');
   const [customerPhone, setCustomerPhone] = useState(initialDraft.customerPhone ?? '');
   const [color, setColor] = useState<PrintColor>(initialDraft.color ?? 'bw');
@@ -118,32 +145,43 @@ export function CustomerOrderView({
 
   const activeOrder = placedOrders[0] ?? null;
 
-  // On refresh, verify that any restored draft fileId still exists on the server
+  // On refresh, verify each restored draft file still exists on the server
   useEffect(() => {
-    if (activeOrder || !initialDraft.fileId) return;
-    let active = true;
-    void checkUploadedFileExists(initialDraft.fileId).then((exists) => {
-      if (!active || exists) return;
-      setFileId(undefined);
-      setUploadProgress(0);
-      setUploadError('Your previously uploaded file expired on the server. Please upload it again.');
+    const initialItems = initialDraft.items ?? [];
+    if (activeOrder || initialItems.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      initialItems.map(async (item) => ({
+        localId: item.localId,
+        exists: await checkUploadedFileExists(item.fileId),
+      }))
+    ).then((results) => {
+      if (cancelled) return;
+      const missingIds = new Set(results.filter((r) => !r.exists).map((r) => r.localId));
+      if (missingIds.size === 0) return;
+      setUploadItems((prev) => prev.filter((item) => !missingIds.has(item.localId)));
+      setFormError('One or more previously uploaded files expired on the server. Please upload them again.');
     });
     return () => {
-      active = false;
+      cancelled = true;
     };
-  }, [activeOrder, initialDraft.fileId]);
+  }, [activeOrder, initialDraft.items]);
 
-  // Persist customer draft (including uploaded fileId & specs) so refreshing never loses it
+  // Persist completed uploads & form fields across page refreshes
   useEffect(() => {
     if (activeOrder) return;
     saveDraft(scannedShopCode, {
-      fileName,
-      fileSizeBytes,
-      fileSourceLabel,
-      fileId,
-      mimeType,
-      pages,
-      pagesInput,
+      items: uploadItems
+        .filter((i) => Boolean(i.fileId) && !i.isUploading && !i.uploadError)
+        .map((i) => ({
+          localId: i.localId,
+          fileName: i.fileName,
+          fileSizeBytes: i.fileSizeBytes,
+          mimeType: i.mimeType,
+          fileId: i.fileId!,
+          pages: i.pages,
+          sourceLabel: i.sourceLabel,
+        })),
       customerName,
       customerPhone,
       color,
@@ -156,13 +194,7 @@ export function CustomerOrderView({
   }, [
     activeOrder,
     scannedShopCode,
-    fileName,
-    fileSizeBytes,
-    fileSourceLabel,
-    fileId,
-    mimeType,
-    pages,
-    pagesInput,
+    uploadItems,
     customerName,
     customerPhone,
     color,
@@ -176,79 +208,171 @@ export function CustomerOrderView({
   const isInvalidQrLink =
     Boolean(scannedShopCode) && scannedShopCode !== shop.qrCode;
 
+  const totalSizeBytes = useMemo(
+    () => uploadItems.reduce((sum, i) => sum + i.fileSizeBytes, 0),
+    [uploadItems]
+  );
+
+  const totalPages = useMemo(
+    () =>
+      uploadItems.length === 0
+        ? 1
+        : uploadItems.reduce((sum, i) => sum + Math.max(1, i.pages || 1), 0),
+    [uploadItems]
+  );
+
+  const isAnyUploading = useMemo(
+    () => uploadItems.some((i) => i.isUploading),
+    [uploadItems]
+  );
+
+  const overallUploadProgress = useMemo(() => {
+    const active = uploadItems.filter((i) => i.isUploading);
+    if (active.length === 0) return 100;
+    return Math.round(
+      active.reduce((sum, i) => sum + i.uploadProgress, 0) / active.length
+    );
+  }, [uploadItems]);
+
   const cost = useMemo(
     () =>
       calculateOrderCost(
-        { pages, color, sides, paperSize: 'A4', binding, copies },
+        { pages: totalPages, color, sides, paperSize: 'A4', binding, copies },
         rateCard
       ),
-    [pages, color, sides, binding, copies, rateCard]
+    [totalPages, color, sides, binding, copies, rateCard]
   );
 
-  const isPdfFile =
-    mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
-  const docLabel = isPdfFile ? 'PDF' : 'Document';
-
-  const handleSelectedFile = async (file: File) => {
-    const attemptId = uploadAttemptRef.current + 1;
-    uploadAttemptRef.current = attemptId;
-
-    setFormError(null);
-    setUploadError(null);
-    setFileId(undefined);
-    setFileName(file.name);
-    setFileSizeBytes(file.size);
-    setMimeType(file.type || undefined);
-    setIsDetecting(true);
-    setIsUploading(true);
-    setUploadProgress(0);
-
-    // Run local page detection independently so the page count updates right away
+  const uploadSingleItem = async (localId: string, file: File) => {
     void detectDocumentPages(file)
       .then((result) => {
-        if (uploadAttemptRef.current !== attemptId) return;
-        setFileSourceLabel(result.sourceLabel);
-        if (result.pages !== null) {
-          setPages(result.pages);
-          setPagesInput(String(result.pages));
-        }
+        setUploadItems((prev) =>
+          prev.map((item) =>
+            item.localId === localId
+              ? {
+                  ...item,
+                  isDetecting: false,
+                  sourceLabel: result.sourceLabel,
+                  pages: result.pages !== null ? result.pages : item.pages,
+                  pagesInput: result.pages !== null ? String(result.pages) : item.pagesInput,
+                }
+              : item
+          )
+        );
       })
-      .finally(() => {
-        if (uploadAttemptRef.current === attemptId) {
-          setIsDetecting(false);
-        }
+      .catch(() => {
+        setUploadItems((prev) =>
+          prev.map((item) =>
+            item.localId === localId ? { ...item, isDetecting: false } : item
+          )
+        );
       });
 
     try {
       const uploaded = await uploadDocumentFile(file, (percent) => {
-        if (uploadAttemptRef.current === attemptId) {
-          setUploadProgress(percent);
-        }
+        setUploadItems((prev) =>
+          prev.map((item) =>
+            item.localId === localId ? { ...item, uploadProgress: percent } : item
+          )
+        );
       });
-      if (uploadAttemptRef.current !== attemptId) return;
-      setFileId(uploaded.id);
-      setUploadProgress(100);
-      setUploadError(null);
+      setUploadItems((prev) =>
+        prev.map((item) =>
+          item.localId === localId
+            ? {
+                ...item,
+                fileId: uploaded.id,
+                isUploading: false,
+                uploadProgress: 100,
+                uploadError: null,
+              }
+            : item
+        )
+      );
     } catch (err) {
-      if (uploadAttemptRef.current !== attemptId) return;
-      setFileId(undefined);
-      setUploadProgress(0);
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'File could not be uploaded. Please try again.';
-      setUploadError(message);
-    } finally {
-      if (uploadAttemptRef.current === attemptId) {
-        setIsUploading(false);
-      }
+      const msg =
+        err instanceof Error ? err.message : 'File upload failed. Please try again.';
+      setUploadItems((prev) =>
+        prev.map((item) =>
+          item.localId === localId
+            ? {
+                ...item,
+                fileId: undefined,
+                isUploading: false,
+                uploadProgress: 0,
+                uploadError: msg,
+              }
+            : item
+        )
+      );
     }
   };
 
+  const handleSelectedFiles = (fileList: FileList | File[]) => {
+    setFormError(null);
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+
+    const remainingSlots = MAX_FILES - uploadItems.length;
+    if (remainingSlots <= 0) {
+      setFormError(`You can upload a maximum of ${MAX_FILES} PDFs/documents per order.`);
+      return;
+    }
+
+    const accepted: Array<{ localId: string; file: File }> = [];
+    let runningBytes = totalSizeBytes;
+    let skippedForCount = false;
+    let skippedForSize = false;
+
+    for (const file of incoming) {
+      if (accepted.length >= remainingSlots) {
+        skippedForCount = true;
+        break;
+      }
+      if (runningBytes + file.size > MAX_TOTAL_BYTES) {
+        skippedForSize = true;
+        continue;
+      }
+      runningBytes += file.size;
+      accepted.push({
+        localId: `up-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        file,
+      });
+    }
+
+    if (skippedForCount && skippedForSize) {
+      setFormError(`Max ${MAX_FILES} files and 50 MB total allowed. Some files were skipped.`);
+    } else if (skippedForCount) {
+      setFormError(`Maximum ${MAX_FILES} files allowed per order. Extra files were skipped.`);
+    } else if (skippedForSize) {
+      setFormError('Total upload size cannot exceed 50 MB across all files.');
+    }
+
+    if (accepted.length === 0) return;
+
+    const newEntries: UploadItem[] = accepted.map(({ localId, file }) => ({
+      localId,
+      fileName: file.name,
+      fileSizeBytes: file.size,
+      mimeType: file.type || undefined,
+      pages: 1,
+      pagesInput: '1',
+      sourceLabel: 'Detecting pages...',
+      isDetecting: true,
+      isUploading: true,
+      uploadProgress: 0,
+      uploadError: null,
+    }));
+
+    setUploadItems((prev) => [...prev, ...newEntries]);
+    accepted.forEach(({ localId, file }) => {
+      void uploadSingleItem(localId, file);
+    });
+  };
+
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      void handleSelectedFile(file);
+    if (e.target.files && e.target.files.length > 0) {
+      handleSelectedFiles(e.target.files);
     }
     e.target.value = '';
   };
@@ -256,26 +380,38 @@ export function CustomerOrderView({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void handleSelectedFile(file);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleSelectedFiles(e.dataTransfer.files);
     }
   };
 
-  const handlePagesChange = (raw: string) => {
-    setPagesInput(raw);
-    const parsed = parseInt(raw, 10);
-    if (!Number.isNaN(parsed) && parsed >= 1) {
-      setPages(Math.min(2000, parsed));
-    } else if (raw === '') {
-      setPages(1);
-    }
+  const handleRemoveItem = (localId: string) => {
+    setUploadItems((prev) => prev.filter((i) => i.localId !== localId));
+    setFormError(null);
   };
 
-  const handlePagesBlur = () => {
-    const clamped = Math.min(2000, Math.max(1, parseInt(pagesInput, 10) || 1));
-    setPages(clamped);
-    setPagesInput(String(clamped));
+  const handleItemPagesChange = (localId: string, raw: string) => {
+    setUploadItems((prev) =>
+      prev.map((item) => {
+        if (item.localId !== localId) return item;
+        const parsed = parseInt(raw, 10);
+        return {
+          ...item,
+          pagesInput: raw,
+          pages: !Number.isNaN(parsed) && parsed >= 1 ? Math.min(2000, parsed) : 1,
+        };
+      })
+    );
+  };
+
+  const handleItemPagesBlur = (localId: string) => {
+    setUploadItems((prev) =>
+      prev.map((item) => {
+        if (item.localId !== localId) return item;
+        const clamped = Math.min(2000, Math.max(1, parseInt(item.pagesInput, 10) || 1));
+        return { ...item, pages: clamped, pagesInput: String(clamped) };
+      })
+    );
   };
 
   const handleSubmitOrder = async () => {
@@ -287,16 +423,17 @@ export function CustomerOrderView({
       setFormError('This QR link is no longer active. Please scan the latest QR code at the counter.');
       return;
     }
-    if (isUploading) {
-      setFormError(`Please wait — your ${docLabel} is still uploading (${uploadProgress}%).`);
+    if (isAnyUploading) {
+      setFormError(`Please wait — your files are still uploading (${overallUploadProgress}%).`);
       return;
     }
-    if (!fileId || !fileName) {
-      setFormError(
-        uploadError
-          ? `Upload failed: ${uploadError}`
-          : 'Please upload your PDF or document before generating a token.'
-      );
+    const failedItems = uploadItems.filter((i) => i.uploadError || !i.fileId);
+    if (failedItems.length > 0) {
+      setFormError('Please remove or re-upload failed files before generating a token.');
+      return;
+    }
+    if (uploadItems.length === 0) {
+      setFormError('Please upload at least one PDF or document before generating a token.');
       return;
     }
     if (!customerName.trim()) {
@@ -326,15 +463,30 @@ export function CustomerOrderView({
     setIsSubmitting(true);
 
     try {
+      const first = uploadItems[0];
       await onPlaceOrder({
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
-        fileName,
-        fileSizeBytes,
-        fileSourceLabel,
-        fileId,
-        mimeType,
-        pages,
+        fileName:
+          uploadItems.length === 1
+            ? first.fileName
+            : `${uploadItems.length} PDFs (${first.fileName} +${uploadItems.length - 1})`,
+        fileSizeBytes: totalSizeBytes,
+        fileSourceLabel:
+          uploadItems.length === 1 ? first.sourceLabel : `${uploadItems.length} documents uploaded`,
+        fileId: first.fileId,
+        mimeType: first.mimeType,
+        files: uploadItems.map((i, idx) => ({
+          id: i.localId,
+          fileId: i.fileId,
+          fileLabel: letterForIndex(idx),
+          originalName: i.fileName,
+          mimeType: i.mimeType,
+          sizeBytes: i.fileSizeBytes,
+          pages: i.pages,
+          sortOrder: idx,
+        })),
+        pages: totalPages,
         color,
         sides,
         paperSize: 'A4',
@@ -345,15 +497,7 @@ export function CustomerOrderView({
       });
 
       clearDraft(scannedShopCode);
-      setFileName('');
-      setFileSizeBytes(0);
-      setFileSourceLabel('');
-      setFileId(undefined);
-      setMimeType(undefined);
-      setUploadProgress(0);
-      setUploadError(null);
-      setPages(1);
-      setPagesInput('1');
+      setUploadItems([]);
       setInstructions('');
       setCustomDeadline('');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -364,10 +508,7 @@ export function CustomerOrderView({
     }
   };
 
-  const handleKeySelect = (
-    e: React.KeyboardEvent,
-    callback: () => void
-  ) => {
+  const handleKeySelect = (e: React.KeyboardEvent, callback: () => void) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       callback();
@@ -386,6 +527,19 @@ export function CustomerOrderView({
       activeOrder.status
     );
     const bindingMeta = BINDING_META[activeOrder.binding];
+    const orderFiles =
+      activeOrder.files && activeOrder.files.length > 0
+        ? activeOrder.files
+        : [
+            {
+              id: activeOrder.id,
+              fileLabel: `${activeOrder.token}A`,
+              originalName: activeOrder.fileName,
+              sizeBytes: activeOrder.fileSizeBytes,
+              pages: activeOrder.pages,
+              sortOrder: 0,
+            },
+          ];
 
     return (
       <div className="min-h-screen max-w-md mx-auto bg-light-surface flex flex-col border-x border-light-outline-variant/40">
@@ -473,6 +627,33 @@ export function CustomerOrderView({
               })}
             </div>
 
+            {/* Uploaded Files with Alphabet Token IDs */}
+            <div className="pt-gutter-sm border-t border-light-outline-variant flex flex-col gap-gutter-xs">
+              <span className="font-body text-label-sm text-light-on-surface-variant">
+                Documents ({orderFiles.length})
+              </span>
+              <ul className="flex flex-col gap-1.5">
+                {orderFiles.map((f) => (
+                  <li
+                    key={f.id}
+                    className="flex items-center justify-between gap-gutter-xs rounded-sm bg-light-surface-container-low px-gutter-sm py-1.5"
+                  >
+                    <div className="flex items-center gap-gutter-xs min-w-0">
+                      <span className="shrink-0 font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-sm bg-light-surface-container-high text-light-primary tabular-nums">
+                        {f.fileLabel}
+                      </span>
+                      <span className="font-body text-body-md text-light-on-surface truncate">
+                        {f.originalName}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                      {f.pages}p
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
             <dl className="pt-gutter-sm border-t border-light-outline-variant flex flex-col gap-gutter-xs font-body text-body-md">
               <div className="flex items-center justify-between gap-gutter-sm">
                 <dt className="text-light-on-surface-variant">Customer</dt>
@@ -486,16 +667,10 @@ export function CustomerOrderView({
                   {activeOrder.customerPhone}
                 </dd>
               </div>
-              <div className="flex items-start justify-between gap-gutter-sm">
-                <dt className="text-light-on-surface-variant shrink-0">Document</dt>
-                <dd className="text-light-on-surface text-right break-all">
-                  {activeOrder.fileName}
-                </dd>
-              </div>
               <div className="flex items-center justify-between gap-gutter-sm">
                 <dt className="text-light-on-surface-variant">Specs</dt>
                 <dd className="text-light-on-surface text-right">
-                  {activeOrder.pages}p · {activeOrder.color === 'bw' ? 'B&W' : 'Color'}{' '}
+                  {activeOrder.pages}p total · {activeOrder.color === 'bw' ? 'B&W' : 'Color'}{' '}
                   {activeOrder.sides === 'double' ? 'Double' : 'Single'} · {activeOrder.copies}x
                 </dd>
               </div>
@@ -582,15 +757,13 @@ export function CustomerOrderView({
             </p>
           </div>
         </div>
-        <span
-          className="shrink-0 px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container border border-light-outline-variant font-mono text-mono-sm text-light-on-surface tabular-nums whitespace-nowrap"
-        >
+        <span className="shrink-0 px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container border border-light-outline-variant font-mono text-mono-sm text-light-on-surface tabular-nums whitespace-nowrap">
           Queue: {activeQueueCount}
         </span>
       </header>
 
       {/* Main Form Content */}
-      <main className="flex-1 px-gutter-md py-gutter-md pb-44 flex flex-col gap-gutter-lg">
+      <main className="flex-1 px-gutter-md py-gutter-md pb-48 flex flex-col gap-gutter-lg">
         {/* Status Warnings (Inactive QR / Counter Closed) */}
         {isInvalidQrLink && (
           <div
@@ -630,18 +803,18 @@ export function CustomerOrderView({
           </div>
         )}
 
-        {/* Section 1: Document Upload & Auto Page Count */}
+        {/* Section 1: Multi-PDF Upload (up to 9 files, max 50 MB total) */}
         <section aria-labelledby="upload-heading" className="flex flex-col gap-gutter-sm">
           <div className="flex items-baseline justify-between gap-gutter-sm">
             <h2 id="upload-heading" className="font-headline text-headline-md text-light-on-surface">
-              1. Upload Document
+              1. Upload Documents
             </h2>
-            <span className="font-body text-label-sm text-light-on-surface-variant whitespace-nowrap">
-              PDF, DOCX, JPG, PNG
+            <span className="font-mono text-mono-sm text-light-on-surface-variant whitespace-nowrap tabular-nums">
+              {uploadItems.length}/{MAX_FILES} · Max 50 MB
             </span>
           </div>
 
-          {/* Dropzone + Uploaded File State */}
+          {/* Dropzone + Multi-File List */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -653,169 +826,141 @@ export function CustomerOrderView({
               isDragging ? 'border-light-primary bg-light-surface-container-low' : 'border-light-outline'
             }`}
           >
-            {fileName ? (
-              <div className="flex items-start justify-between gap-gutter-sm">
-                <div className="flex items-center gap-gutter-sm min-w-0">
-                  <div className="w-10 h-10 rounded-sm bg-light-primary-container text-light-on-primary-container flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                      {mimeType?.startsWith('image/') ? 'image' : 'description'}
-                    </span>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-body text-title-md text-light-on-surface truncate" title={fileName}>
-                      {fileName}
-                    </p>
-                    <p className="font-body text-label-sm text-light-on-surface-variant">
-                      {formatFileSize(fileSizeBytes)} · {isDetecting ? 'Detecting pages...' : fileSourceLabel}
-                    </p>
-                  </div>
-                </div>
-                <label className="shrink-0 cursor-pointer px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high transition-colors duration-100 whitespace-nowrap">
-                  <span>Change</span>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png"
-                    onChange={handleFileInputChange}
-                    className="sr-only"
-                  />
-                </label>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-gutter-sm py-gutter-xs">
-                <div className="flex items-center gap-gutter-sm min-w-0">
-                  <div className="w-10 h-10 rounded-sm bg-light-surface-container text-light-on-surface-variant flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                      upload_file
-                    </span>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-body text-title-md text-light-on-surface">
-                      Select a document to print
-                    </p>
-                    <p className="font-body text-label-sm text-light-on-surface-variant">
-                      Drop your file here or choose from device (max 15 MB)
-                    </p>
-                  </div>
-                </div>
-                <label className="shrink-0 cursor-pointer px-gutter-sm py-gutter-xs rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-sm hover:bg-light-primary-container transition-colors duration-100 whitespace-nowrap">
-                  <span>Choose File</span>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png"
-                    onChange={handleFileInputChange}
-                    className="sr-only"
-                  />
-                </label>
-              </div>
-            )}
-
-            {/* Upload Progress / Uploaded Confirmation / Error Box */}
-            {isUploading && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="rounded-sm bg-info-container/60 border border-info/30 px-gutter-sm py-gutter-sm flex flex-col gap-gutter-xs"
-              >
-                <div className="flex items-center justify-between gap-gutter-sm">
-                  <div className="flex items-center gap-gutter-xs min-w-0">
-                    <span className="w-3.5 h-3.5 rounded-full border-2 border-info border-t-transparent animate-spin shrink-0" aria-hidden="true" />
-                    <span className="font-body text-label-sm text-on-info-container truncate">
-                      {uploadProgress >= 100
-                        ? `Saving ${docLabel} to server...`
-                        : `Uploading ${docLabel}...`}
-                    </span>
-                  </div>
-                  <span className="font-mono text-mono-sm font-semibold text-on-info-container tabular-nums shrink-0">
-                    {uploadProgress}%
+            {/* Header / Add Files Button */}
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <div className="flex items-center gap-gutter-sm min-w-0">
+                <div className="w-10 h-10 rounded-sm bg-light-surface-container text-light-on-surface-variant flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                    upload_file
                   </span>
                 </div>
-                <div className="w-full h-2 rounded-full bg-light-surface-container-lowest overflow-hidden border border-info/20">
-                  <div
-                    className="h-full bg-info transition-all duration-150"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {!isUploading && fileId && !uploadError && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="rounded-sm bg-success-container border border-success/30 px-gutter-sm py-gutter-sm flex items-center gap-gutter-xs"
-              >
-                <span className="material-symbols-outlined text-title-md text-success shrink-0" aria-hidden="true">
-                  check_circle
-                </span>
                 <div className="min-w-0">
-                  <p className="font-body text-label-sm text-on-success-container">
-                    {docLabel} uploaded successfully (100%)
+                  <p className="font-body text-title-md text-light-on-surface">
+                    {uploadItems.length === 0
+                      ? 'Select up to 9 files to print'
+                      : `${uploadItems.length} file${uploadItems.length === 1 ? '' : 's'} added`}
                   </p>
-                  <p className="font-body text-[11px] text-on-success-container/80 truncate">
-                    {fileName} · {formatFileSize(fileSizeBytes)}
+                  <p className="font-body text-label-sm text-light-on-surface-variant">
+                    PDF, DOCX, JPG, PNG · {formatFileSize(totalSizeBytes)} / 50 MB
                   </p>
                 </div>
               </div>
-            )}
-
-            {!isUploading && uploadError && (
-              <div
-                role="alert"
-                className="rounded-sm bg-light-error-container border border-light-error/40 px-gutter-sm py-gutter-sm flex items-start justify-between gap-gutter-sm"
-              >
-                <div className="flex items-start gap-gutter-xs min-w-0">
-                  <span className="material-symbols-outlined text-title-md text-light-error shrink-0" aria-hidden="true">
-                    error
-                  </span>
-                  <p className="font-body text-label-sm text-light-on-error-container">
-                    {uploadError}
-                  </p>
-                </div>
-                <label className="shrink-0 cursor-pointer font-body text-label-sm font-semibold text-light-error underline whitespace-nowrap">
-                  <span>Retry</span>
+              {uploadItems.length < MAX_FILES && (
+                <label className="shrink-0 cursor-pointer px-gutter-sm py-gutter-xs rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-sm hover:bg-light-primary-container transition-colors duration-100 whitespace-nowrap">
+                  <span>{uploadItems.length === 0 ? 'Choose Files' : '+ Add More'}</span>
                   <input
+                    ref={fileInputRef}
                     type="file"
-                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png"
+                    multiple
+                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png,.webp"
                     onChange={handleFileInputChange}
                     className="sr-only"
                   />
                 </label>
-              </div>
+              )}
+            </div>
+
+            {/* Uploaded / Uploading Items List */}
+            {uploadItems.length > 0 && (
+              <ul className="flex flex-col gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant">
+                {uploadItems.map((item, idx) => (
+                  <li
+                    key={item.localId}
+                    className="rounded-sm border border-light-outline-variant bg-light-surface-container-low p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <div className="flex items-start justify-between gap-gutter-xs">
+                      <div className="flex items-start gap-gutter-xs min-w-0">
+                        <span className="shrink-0 mt-0.5 font-mono text-[11px] font-bold px-1.5 py-0.5 rounded-sm bg-light-primary text-light-on-primary">
+                          {letterForIndex(idx)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="font-body text-label-lg text-light-on-surface truncate" title={item.fileName}>
+                            {item.fileName}
+                          </p>
+                          <p className="font-body text-[11px] text-light-on-surface-variant">
+                            {formatFileSize(item.fileSizeBytes)} · {item.isDetecting ? 'Detecting pages...' : item.sourceLabel}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(item.localId)}
+                        aria-label={`Remove ${item.fileName}`}
+                        className="shrink-0 w-7 h-7 rounded-sm bg-light-surface-container-lowest border border-light-outline-variant text-light-on-surface-variant hover:text-light-error hover:border-light-error inline-flex items-center justify-center"
+                      >
+                        <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                          close
+                        </span>
+                      </button>
+                    </div>
+
+                    {/* Per-file live upload progress bar */}
+                    {item.isUploading && (
+                      <div role="status" aria-live="polite" className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between text-[11px] text-on-info-container">
+                          <span className="inline-flex items-center gap-1">
+                            <span className="w-3 h-3 rounded-full border-2 border-info border-t-transparent animate-spin" aria-hidden="true" />
+                            {item.uploadProgress >= 100 ? 'Saving to server...' : 'Uploading...'}
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {item.uploadProgress}%
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-white overflow-hidden">
+                          <div
+                            className="h-full bg-info transition-all duration-150"
+                            style={{ width: `${item.uploadProgress}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Per-file uploaded success badge */}
+                    {!item.isUploading && item.fileId && !item.uploadError && (
+                      <div className="flex items-center justify-between gap-gutter-xs">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success">
+                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                            check_circle
+                          </span>
+                          Uploaded (100%)
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <label htmlFor={`pages-${item.localId}`} className="font-body text-[11px] text-light-on-surface-variant">
+                            Pages:
+                          </label>
+                          <input
+                            id={`pages-${item.localId}`}
+                            type="number"
+                            min={1}
+                            max={2000}
+                            value={item.pagesInput}
+                            onChange={(e) => handleItemPagesChange(item.localId, e.target.value)}
+                            onBlur={() => handleItemPagesBlur(item.localId)}
+                            className="w-16 px-1.5 py-0.5 rounded-sm bg-white border border-light-outline font-mono text-mono-sm text-right tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Per-file error */}
+                    {!item.isUploading && item.uploadError && (
+                      <p role="alert" className="text-[11px] text-light-error font-semibold">
+                        {item.uploadError}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
             )}
 
-            {/* Detected / Manual Page Count Row */}
-            <div className="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between gap-gutter-md">
-              <div className="flex items-center gap-gutter-xs">
-                <span
-                  className={`material-symbols-outlined text-title-md ${fileId ? 'text-success' : 'text-light-on-surface-variant'}`}
-                  aria-hidden="true"
-                >
-                  {fileId ? 'check_circle' : 'description'}
-                </span>
-                <span className="font-body text-body-md text-light-on-surface">
-                  {fileName ? 'Detected Pages' : 'Page Count'}
-                </span>
-              </div>
-              <div className="flex items-center gap-gutter-xs">
-                <label htmlFor="page-count-input" className="sr-only">
-                  Page count
-                </label>
-                <input
-                  id="page-count-input"
-                  type="number"
-                  min={1}
-                  max={2000}
-                  value={pagesInput}
-                  onChange={(e) => handlePagesChange(e.target.value)}
-                  onBlur={handlePagesBlur}
-                  className="w-20 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-light-on-surface text-right tabular-nums focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                />
-                <span className="font-body text-label-sm text-light-on-surface-variant">
-                  {pages === 1 ? 'page' : 'pages'}
-                </span>
-              </div>
+            {/* Summary row */}
+            <div className="pt-gutter-xs border-t border-light-outline-variant flex items-center justify-between gap-gutter-sm font-body text-body-md">
+              <span className="text-light-on-surface-variant">
+                Total Pages ({uploadItems.length} {uploadItems.length === 1 ? 'file' : 'files'})
+              </span>
+              <span className="font-mono text-mono-md font-semibold text-light-on-surface tabular-nums">
+                {uploadItems.length === 0 ? '—' : `${totalPages} ${totalPages === 1 ? 'page' : 'pages'}`}
+              </span>
             </div>
           </div>
 
@@ -840,10 +985,10 @@ export function CustomerOrderView({
               <span className="font-body text-label-lg text-light-on-surface">Phone Number</span>
               <div className="relative flex items-center">
                 <span
-                  className="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant text-title-lg pointer-events-none"
+                  className="absolute left-gutter-md font-mono text-mono-md text-light-on-surface-variant pointer-events-none"
                   aria-hidden="true"
                 >
-                  call
+                  +91
                 </span>
                 <input
                   id="customer-phone"
@@ -855,20 +1000,19 @@ export function CustomerOrderView({
                     if (formError) setFormError(null);
                   }}
                   placeholder="Enter 10-digit mobile number"
-                  className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface placeholder:text-light-on-surface-variant border border-light-outline font-mono text-mono-md focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface placeholder:text-light-on-surface-variant border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                 />
               </div>
             </label>
           </div>
         </section>
 
-        {/* Section 2: Print Preferences */}
-        <section aria-labelledby="print-prefs-heading" className="flex flex-col gap-gutter-md">
-          <h2 id="print-prefs-heading" className="font-headline text-headline-md text-light-on-surface">
-            2. Print Preferences
+        {/* Section 2: Print Specifications */}
+        <section aria-labelledby="specs-heading" className="flex flex-col gap-gutter-md">
+          <h2 id="specs-heading" className="font-headline text-headline-md text-light-on-surface">
+            2. Print Specifications
           </h2>
 
-          {/* Print Color */}
           <div className="flex flex-col gap-gutter-xs">
             <span className="font-body text-label-lg text-light-on-surface">Print Color</span>
             <div className="grid grid-cols-2 gap-gutter-sm" role="radiogroup" aria-label="Print Color">
@@ -885,9 +1029,10 @@ export function CustomerOrderView({
               >
                 <span className="font-body text-title-md text-light-on-surface">Black &amp; White</span>
                 <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
-                  {bwSingleLabel}/pg · {bwDoubleLabel}/pg back
+                  {bwSingleLabel} S · {bwDoubleLabel} D
                 </span>
               </button>
+
               <button
                 type="button"
                 role="radio"
@@ -899,15 +1044,14 @@ export function CustomerOrderView({
                     : 'border border-light-outline-variant hover:border-light-outline'
                 }`}
               >
-                <span className="font-body text-title-md text-light-on-surface">Full Color</span>
+                <span className="font-body text-title-md text-light-on-surface">Color Print</span>
                 <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
-                  {colorSingleLabel}/pg · {colorDoubleLabel}/pg back
+                  {colorSingleLabel} S · {colorDoubleLabel} D
                 </span>
               </button>
             </div>
           </div>
 
-          {/* Print Sides */}
           <div className="flex flex-col gap-gutter-xs">
             <span className="font-body text-label-lg text-light-on-surface">Print Sides</span>
             <div className="grid grid-cols-2 gap-gutter-sm" role="radiogroup" aria-label="Print Sides">
@@ -924,9 +1068,10 @@ export function CustomerOrderView({
               >
                 <span className="font-body text-title-md text-light-on-surface">Single-Sided</span>
                 <span className="font-body text-label-sm text-light-on-surface-variant">
-                  One side per sheet
+                  Front only
                 </span>
               </button>
+
               <button
                 type="button"
                 role="radio"
@@ -945,7 +1090,6 @@ export function CustomerOrderView({
               </button>
             </div>
           </div>
-
         </section>
 
         {/* Section 3: Binding & Finishing (Optional) */}
@@ -1050,7 +1194,6 @@ export function CustomerOrderView({
             </div>
           </div>
 
-          {/* Print Before / Priority Time */}
           <div className="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col gap-gutter-sm">
             <div className="flex items-start justify-between gap-gutter-sm">
               <div>
@@ -1081,32 +1224,6 @@ export function CustomerOrderView({
               }}
               className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-mono text-mono-md focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
             />
-            {customDeadline && (() => {
-              const previewDate = new Date(customDeadline);
-              if (Number.isNaN(previewDate.getTime())) return null;
-              const now = new Date();
-              const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-              const dayLabel =
-                previewDate.toDateString() === now.toDateString()
-                  ? 'Today'
-                  : previewDate.toDateString() === tomorrow.toDateString()
-                    ? 'Tomorrow'
-                    : previewDate.toLocaleDateString('en-IN', {
-                        weekday: 'short',
-                        day: 'numeric',
-                        month: 'short',
-                      });
-              const timeLabel = previewDate.toLocaleTimeString('en-IN', {
-                hour: 'numeric',
-                minute: '2-digit',
-                hour12: true,
-              });
-              return (
-                <p className="font-mono text-mono-sm text-light-primary">
-                  Owner will see priority: print before {dayLabel}, {timeLabel}
-                </p>
-              );
-            })()}
           </div>
 
           <label className="flex flex-col gap-gutter-xs">
@@ -1124,7 +1241,6 @@ export function CustomerOrderView({
           </label>
         </section>
 
-        {/* Inline Form Validation Error */}
         {formError && (
           <div
             role="alert"
@@ -1134,7 +1250,6 @@ export function CustomerOrderView({
           </div>
         )}
 
-        {/* Footer note */}
         <p className="pt-gutter-md border-t border-light-outline-variant/60 font-body text-label-sm text-light-on-surface-variant text-center">
           No login required to order · Pay at counter on pickup
         </p>
@@ -1169,20 +1284,16 @@ export function CustomerOrderView({
           </div>
         </div>
 
-        {isUploading && (
+        {isAnyUploading && (
           <div className="flex flex-col gap-1" role="status" aria-live="polite">
             <div className="flex items-center justify-between gap-gutter-xs font-body text-label-sm text-on-info-container">
-              <span>
-                {uploadProgress >= 100
-                  ? `Saving ${docLabel}...`
-                  : `Uploading ${docLabel}...`}
-              </span>
-              <span className="font-mono text-mono-sm tabular-nums">{uploadProgress}%</span>
+              <span>Uploading files...</span>
+              <span className="font-mono text-mono-sm tabular-nums">{overallUploadProgress}%</span>
             </div>
             <div className="w-full h-1.5 rounded-full bg-light-surface-container overflow-hidden">
               <div
                 className="h-full bg-info transition-all duration-150"
-                style={{ width: `${uploadProgress}%` }}
+                style={{ width: `${overallUploadProgress}%` }}
               />
             </div>
           </div>
@@ -1191,17 +1302,15 @@ export function CustomerOrderView({
         <button
           type="button"
           onClick={() => void handleSubmitOrder()}
-          disabled={isInvalidQrLink || isSubmitting || isUploading}
+          disabled={isInvalidQrLink || isSubmitting || isAnyUploading}
           className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-lg transition-colors duration-100 hover:bg-light-primary-container disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary"
         >
           <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-            {isUploading ? 'cloud_upload' : 'confirmation_number'}
+            {isAnyUploading ? 'cloud_upload' : 'confirmation_number'}
           </span>
           <span>
-            {isUploading
-              ? uploadProgress >= 100
-                ? `Saving ${docLabel}...`
-                : `Uploading ${docLabel}... ${uploadProgress}%`
+            {isAnyUploading
+              ? `Uploading... ${overallUploadProgress}%`
               : isSubmitting
                 ? 'Placing Order...'
                 : 'Generate Order Token'}

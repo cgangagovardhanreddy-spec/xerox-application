@@ -2,16 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { downloadProtectedFile, fetchProtectedFileBlob } from '../lib/api';
 import { formatFileSize } from '../lib/pdfPages';
 import { BINDING_META, formatINR, ORDER_STATUS_META } from '../lib/store';
-import type { PrintOrder } from '../types';
+import type { OrderFileItem, PrintOrder } from '../types';
 
 interface DocumentPreviewModalProps {
   order: PrintOrder | null;
+  selectedFile?: OrderFileItem | null;
   ownerToken: string | null;
   onClose: () => void;
 }
 
 export function DocumentPreviewModal({
   order,
+  selectedFile,
   ownerToken,
   onClose,
 }: DocumentPreviewModalProps) {
@@ -21,20 +23,29 @@ export function DocumentPreviewModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [downloadedNotice, setDownloadedNotice] = useState(false);
 
+  const activeFileId = selectedFile ? selectedFile.fileId : order?.fileId;
+  const activeFileName = selectedFile ? selectedFile.originalName : (order?.fileName ?? '');
+  const activeMimeType = selectedFile ? selectedFile.mimeType : order?.mimeType;
+  const activeFileSize = selectedFile ? selectedFile.sizeBytes : (order?.fileSizeBytes ?? 0);
+  const activeFileDeleted = selectedFile
+    ? Boolean(selectedFile.fileDeletedAt)
+    : Boolean(order?.fileDeletedAt);
+  const activeFileLabel = selectedFile?.fileLabel ?? order?.token ?? '';
+
   useEffect(() => {
     setDownloadedNotice(false);
     setErrorMsg(null);
     let createdUrl: string | null = null;
     let cancelled = false;
 
-    if (!order || !order.fileId || !ownerToken) {
+    if (!order || !activeFileId || !ownerToken) {
       setObjectUrl(null);
       setLoading(false);
       return;
     }
 
     setLoading(true);
-    fetchProtectedFileBlob(ownerToken, order.fileId, false)
+    fetchProtectedFileBlob(ownerToken, activeFileId, false)
       .then((blob) => {
         if (cancelled) return;
         createdUrl = URL.createObjectURL(blob);
@@ -56,7 +67,7 @@ export function DocumentPreviewModal({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [order?.id, order?.fileId, ownerToken]);
+  }, [order?.id, activeFileId, ownerToken]);
 
   useEffect(() => {
     if (!order) return;
@@ -69,14 +80,14 @@ export function DocumentPreviewModal({
 
   if (!order) return null;
 
-  const mimeType = order.mimeType ?? '';
-  const isImage = mimeType.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(order.fileName);
-  const isPdf = mimeType === 'application/pdf' || order.fileName.toLowerCase().endsWith('.pdf');
+  const mimeType = activeMimeType ?? '';
+  const isImage = mimeType.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(activeFileName);
+  const isPdf = mimeType === 'application/pdf' || activeFileName.toLowerCase().endsWith('.pdf');
 
   const handleDownloadOnly = async () => {
-    if (!order.fileId || !ownerToken) return;
+    if (!activeFileId || !ownerToken) return;
     try {
-      await downloadProtectedFile(ownerToken, order.fileId, order.fileName);
+      await downloadProtectedFile(ownerToken, activeFileId, activeFileName);
       setDownloadedNotice(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Download failed.');
@@ -84,9 +95,9 @@ export function DocumentPreviewModal({
   };
 
   const handlePrintAndDownload = async () => {
-    if (order.fileId && ownerToken) {
+    if (activeFileId && ownerToken) {
       try {
-        await downloadProtectedFile(ownerToken, order.fileId, order.fileName);
+        await downloadProtectedFile(ownerToken, activeFileId, activeFileName);
         setDownloadedNotice(true);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Download failed.');
@@ -122,14 +133,14 @@ export function DocumentPreviewModal({
           <div className="min-w-0">
             <div className="flex items-center gap-gutter-sm flex-wrap">
               <span className="font-mono text-mono-md text-light-primary tabular-nums">
-                {order.token}
+                {activeFileLabel}
               </span>
               <h2 id="preview-modal-title" className="font-headline text-title-lg text-light-on-surface truncate">
-                {order.fileName}
+                {activeFileName}
               </h2>
             </div>
             <p className="font-body text-body-md text-light-on-surface-variant">
-              {order.customerName} · {order.customerPhone} · {formatFileSize(order.fileSizeBytes)}
+              {order.customerName} · {order.customerPhone} · {formatFileSize(activeFileSize)}
             </p>
           </div>
           <button
@@ -202,7 +213,7 @@ export function DocumentPreviewModal({
               <span className="material-symbols-outlined text-title-md" aria-hidden="true">
                 check_circle
               </span>
-              <span>{order.fileName} downloaded directly to your device.</span>
+              <span>{activeFileName} downloaded directly to your device.</span>
             </div>
           )}
 
@@ -214,7 +225,7 @@ export function DocumentPreviewModal({
             <div className="flex-1 min-h-0 rounded border border-light-outline-variant bg-light-surface-container-lowest p-gutter-sm flex items-center justify-center overflow-auto">
               <img
                 src={objectUrl}
-                alt={order.fileName}
+                alt={activeFileName}
                 className="max-h-full max-w-full w-auto object-contain rounded-sm"
               />
             </div>
@@ -222,7 +233,7 @@ export function DocumentPreviewModal({
             <iframe
               ref={iframeRef}
               src={objectUrl}
-              title={`PDF Preview — ${order.fileName}`}
+              title={`PDF Preview — ${activeFileName}`}
               className="flex-1 min-h-0 w-full h-full rounded border border-light-outline-variant bg-white"
             />
           ) : (
@@ -240,9 +251,9 @@ export function DocumentPreviewModal({
                 </span>
               </div>
               <p className="font-body text-body-md text-light-on-surface-variant">
-                {order.fileDeletedAt
+                {activeFileDeleted
                   ? 'This uploaded file was permanently deleted 5 minutes after payment. Customer details and payment total are preserved.'
-                  : order.fileId
+                  : activeFileId
                     ? 'This file type cannot be previewed inline. Use Download PDF or Print to save it directly to your laptop.'
                     : 'No uploaded file is attached to this order.'}
               </p>
@@ -266,7 +277,7 @@ export function DocumentPreviewModal({
 
         {/* Footer Actions */}
         <footer className="shrink-0 px-gutter-md py-gutter-sm border-t border-light-outline-variant flex items-center justify-end gap-gutter-sm bg-light-surface-container-lowest">
-          {order.fileId && ownerToken && (
+          {activeFileId && ownerToken && (
             <button
               type="button"
               onClick={() => void handleDownloadOnly()}
@@ -286,7 +297,7 @@ export function DocumentPreviewModal({
             <span className="material-symbols-outlined text-title-md" aria-hidden="true">
               print
             </span>
-            <span>{order.fileId ? 'Print & Download PDF' : 'Print Job Ticket'}</span>
+            <span>{activeFileId ? 'Print & Download PDF' : 'Print Job Ticket'}</span>
           </button>
         </footer>
       </div>

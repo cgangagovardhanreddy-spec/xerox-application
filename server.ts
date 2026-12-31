@@ -32,7 +32,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (stays signed in until logout or host revoke)
 const MAX_AUTH_ATTEMPTS_PER_WINDOW = 20;
 const RATE_WINDOW_MS = 60 * 1000;
-const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB (single or combined multi-PDF orders)
+const MAX_FILES_PER_ORDER = 9;
 
 interface PublicOwner {
   id: string;
@@ -826,7 +827,6 @@ async function startServer(): Promise<void> {
       const customerName =
         typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 80) : '';
       const phoneDigits = normalizePhoneDigits(body.customerPhone);
-      const pages = Math.floor(Number(body.pages));
       const copies = Math.floor(Number(body.copies));
       const color = body.color as PrintColor;
       const sides = body.sides as PrintSides;
@@ -840,10 +840,6 @@ async function startServer(): Promise<void> {
       }
       if (phoneDigits.length < 7) {
         res.status(400).json({ error: 'Please enter a valid phone number.' });
-        return;
-      }
-      if (!Number.isFinite(pages) || pages < 1 || pages > 2000) {
-        res.status(400).json({ error: 'Page count must be between 1 and 2000.' });
         return;
       }
       if (!Number.isFinite(copies) || copies < 1 || copies > 200) {
@@ -860,17 +856,81 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const fileId = typeof body.fileId === 'string' ? body.fileId.trim() : '';
-      const validFileMeta = fileId ? await filesDb.findMetaById(fileId) : null;
-      if (!validFileMeta) {
+      // Accept either multi-file array `body.files` (max 9, total <= 50 MB) or legacy single `body.fileId`
+      const rawFilesList: Array<{ fileId: string; pages: number }> = Array.isArray(body.files)
+        ? body.files.map((item: { fileId?: unknown; pages?: unknown }) => ({
+            fileId: typeof item?.fileId === 'string' ? item.fileId.trim() : '',
+            pages: Math.floor(Number(item?.pages)),
+          }))
+        : typeof body.fileId === 'string' && body.fileId.trim()
+          ? [{ fileId: body.fileId.trim(), pages: Math.floor(Number(body.pages)) }]
+          : [];
+
+      if (rawFilesList.length === 0) {
         res.status(400).json({
-          error: 'Please upload your document before generating a token.',
+          error: 'Please upload at least one PDF or document before generating a token.',
+        });
+        return;
+      }
+      if (rawFilesList.length > MAX_FILES_PER_ORDER) {
+        res.status(400).json({
+          error: `You can upload a maximum of ${MAX_FILES_PER_ORDER} files per order.`,
         });
         return;
       }
 
+      const resolvedFiles: Array<{
+        fileId: string;
+        originalName: string;
+        mimeType?: string;
+        sizeBytes: number;
+        pages: number;
+      }> = [];
+      let totalSizeBytes = 0;
+      let totalPages = 0;
+
+      for (const entry of rawFilesList) {
+        if (!Number.isFinite(entry.pages) || entry.pages < 1 || entry.pages > 2000) {
+          res.status(400).json({ error: 'Each file page count must be between 1 and 2000.' });
+          return;
+        }
+        const meta = entry.fileId ? await filesDb.findMetaById(entry.fileId) : null;
+        if (!meta) {
+          res.status(400).json({
+            error: 'One or more uploaded documents are missing. Please upload them again.',
+          });
+          return;
+        }
+        totalSizeBytes += meta.sizeBytes;
+        totalPages += entry.pages;
+        resolvedFiles.push({
+          fileId: meta.id,
+          originalName: meta.originalName,
+          mimeType: meta.mimeType,
+          sizeBytes: meta.sizeBytes,
+          pages: entry.pages,
+        });
+      }
+
+      if (totalSizeBytes > MAX_UPLOAD_BYTES) {
+        res.status(413).json({
+          error: 'Total upload size exceeds the 50 MB limit across all files.',
+        });
+        return;
+      }
+      if (totalPages > 5000) {
+        res.status(400).json({ error: 'Total page count across all files cannot exceed 5000.' });
+        return;
+      }
+
+      const firstFile = resolvedFiles[0];
+      const summaryName =
+        resolvedFiles.length === 1
+          ? firstFile.originalName
+          : `${resolvedFiles.length} PDFs (${firstFile.originalName} +${resolvedFiles.length - 1})`;
+
       const pricing = calculateAuthoritativeOrderCost(
-        { pages, color, sides, paperSize, binding, copies },
+        { pages: totalPages, color, sides, paperSize, binding, copies },
         shopState.rateCard
       );
 
@@ -878,15 +938,18 @@ async function startServer(): Promise<void> {
         id: `ord-${crypto.randomUUID()}`,
         customerName,
         customerPhone: formatIndianPhone(phoneDigits),
-        fileId: validFileMeta.id,
-        fileName: validFileMeta.originalName,
-        fileSizeBytes: validFileMeta.sizeBytes,
+        fileId: firstFile.fileId,
+        fileName: summaryName.slice(0, 120),
+        fileSizeBytes: totalSizeBytes,
         fileSourceLabel:
-          typeof body.fileSourceLabel === 'string'
-            ? body.fileSourceLabel.slice(0, 80)
-            : 'Uploaded document',
-        mimeType: validFileMeta.mimeType,
-        pages,
+          resolvedFiles.length === 1
+            ? typeof body.fileSourceLabel === 'string'
+              ? body.fileSourceLabel.slice(0, 80)
+              : 'Uploaded document'
+            : `${resolvedFiles.length} documents uploaded`,
+        mimeType: firstFile.mimeType,
+        files: resolvedFiles,
+        pages: totalPages,
         color,
         sides,
         paperSize,
@@ -937,7 +1000,7 @@ async function startServer(): Promise<void> {
         return;
       }
       if (buffer.length > MAX_UPLOAD_BYTES) {
-        res.status(413).json({ error: 'File exceeds the 15 MB upload limit.' });
+        res.status(413).json({ error: 'File exceeds the 50 MB upload limit.' });
         return;
       }
 

@@ -360,6 +360,9 @@ export default function App() {
         fileSourceLabel: orderData.fileSourceLabel,
         fileId: orderData.fileId,
         mimeType: orderData.mimeType,
+        files: orderData.files
+          ?.filter((f) => Boolean(f.fileId))
+          .map((f) => ({ fileId: f.fileId!, pages: f.pages })),
         pages: orderData.pages,
         color: orderData.color,
         sides: orderData.sides,

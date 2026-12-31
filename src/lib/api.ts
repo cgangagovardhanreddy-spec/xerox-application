@@ -102,6 +102,7 @@ export async function createOrderApi(
     fileSourceLabel: string;
     fileId?: string;
     mimeType?: string;
+    files?: Array<{ fileId: string; pages: number }>;
     pages: number;
     color: PrintColor;
     sides: PrintSides;

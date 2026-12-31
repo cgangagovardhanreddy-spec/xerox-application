@@ -21,6 +21,18 @@ export interface OwnerAccount {
   createdAt: string;
 }
 
+export interface OrderFileItem {
+  id: string;
+  fileId?: string;
+  fileLabel: string; // e.g. #XRX-001A, #XRX-001B
+  originalName: string;
+  mimeType?: string;
+  sizeBytes: number;
+  pages: number;
+  sortOrder: number;
+  fileDeletedAt?: string;
+}
+
 export interface PrintOrder {
   id: string;
   token: string;
@@ -31,6 +43,7 @@ export interface PrintOrder {
   fileSourceLabel: string;
   fileId?: string;
   mimeType?: string;
+  files?: OrderFileItem[];
   pages: number;
   color: PrintColor;
   sides: PrintSides;

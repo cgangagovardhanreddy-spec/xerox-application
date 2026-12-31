@@ -119,9 +119,16 @@ CREATE TABLE IF NOT EXISTS quickcopy.uploaded_files (
   original_name  VARCHAR(120)  NOT NULL,
   stored_name    VARCHAR(255)  NOT NULL UNIQUE,
   mime_type      VARCHAR(100)  NOT NULL,
-  size_bytes     BIGINT        NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 15728640),
+  size_bytes     BIGINT        NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 52428800),
   created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
+
+-- Upgrade existing deployments from 15 MB to 50 MB max upload size safely
+ALTER TABLE quickcopy.uploaded_files
+  DROP CONSTRAINT IF EXISTS uploaded_files_size_bytes_check;
+ALTER TABLE quickcopy.uploaded_files
+  ADD CONSTRAINT uploaded_files_size_bytes_check
+  CHECK (size_bytes > 0 AND size_bytes <= 52428800);
 
 -- -----------------------------------------------------------------------------
 -- 7. Print Orders (real customer submissions only)
@@ -161,6 +168,37 @@ CREATE TABLE IF NOT EXISTS quickcopy.orders (
 
 ALTER TABLE quickcopy.orders
   ADD COLUMN IF NOT EXISTS file_deleted_at TIMESTAMPTZ NULL;
+
+-- Expand total pages check cleanly for multi-PDF orders (up to 9 files)
+ALTER TABLE quickcopy.orders
+  DROP CONSTRAINT IF EXISTS orders_pages_check;
+ALTER TABLE quickcopy.orders
+  ADD CONSTRAINT orders_pages_check
+  CHECK (pages BETWEEN 1 AND 5000);
+
+-- -----------------------------------------------------------------------------
+-- 7b. Order Files (1:N — supports up to 9 PDFs per order with #XRX-001A..I IDs)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quickcopy.order_files (
+  id              TEXT          PRIMARY KEY,
+  order_id        TEXT          NOT NULL REFERENCES quickcopy.orders (id) ON DELETE CASCADE,
+  file_id         TEXT          NULL REFERENCES quickcopy.uploaded_files (id) ON DELETE RESTRICT,
+  file_label      VARCHAR(32)   NOT NULL,
+  original_name   VARCHAR(120)  NOT NULL,
+  mime_type       VARCHAR(100)  NULL,
+  size_bytes      BIGINT        NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+  pages           INTEGER       NOT NULL DEFAULT 1 CHECK (pages BETWEEN 1 AND 2000),
+  sort_order      SMALLINT      NOT NULL DEFAULT 0,
+  file_deleted_at TIMESTAMPTZ   NULL,
+  created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_quickcopy_order_files_order_id
+  ON quickcopy.order_files (order_id, sort_order ASC);
+
+CREATE INDEX IF NOT EXISTS idx_quickcopy_order_files_file_id
+  ON quickcopy.order_files (file_id)
+  WHERE file_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_quickcopy_orders_status
   ON quickcopy.orders (status);

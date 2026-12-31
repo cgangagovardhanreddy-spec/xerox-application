@@ -52,6 +52,7 @@ export interface PrintOrder {
   fileSourceLabel: string;
   fileId?: string;
   mimeType?: string;
+  files?: OrderFileItem[];
   pages: number;
   color: PrintColor;
   sides: PrintSides;
@@ -100,6 +101,26 @@ export interface StoredFileMeta {
   createdAt: string;
 }
 
+export interface OrderFileItem {
+  id: string;
+  fileId?: string;
+  fileLabel: string;
+  originalName: string;
+  mimeType?: string;
+  sizeBytes: number;
+  pages: number;
+  sortOrder: number;
+  fileDeletedAt?: string;
+}
+
+export interface CreateOrderFileInput {
+  fileId: string;
+  originalName: string;
+  mimeType?: string;
+  sizeBytes: number;
+  pages: number;
+}
+
 export interface CreateOrderInput {
   id: string;
   customerName: string;
@@ -109,6 +130,7 @@ export interface CreateOrderInput {
   fileSizeBytes: number;
   fileSourceLabel: string;
   mimeType?: string;
+  files: CreateOrderFileInput[];
   pages: number;
   color: PrintColor;
   sides: PrintSides;
@@ -539,6 +561,65 @@ async function allocateTokenInTx(
   return { token, businessDate };
 }
 
+function mapOrderFileRow(row: Record<string, unknown>): OrderFileItem {
+  return {
+    id: String(row.id),
+    fileId: row.file_id ? String(row.file_id) : undefined,
+    fileLabel: String(row.file_label),
+    originalName: String(row.original_name),
+    mimeType: row.mime_type ? String(row.mime_type) : undefined,
+    sizeBytes: Number(row.size_bytes),
+    pages: Number(row.pages),
+    sortOrder: Number(row.sort_order),
+    fileDeletedAt: row.file_deleted_at
+      ? new Date(row.file_deleted_at as string | Date).toISOString()
+      : undefined,
+  };
+}
+
+async function attachOrderFiles(orders: PrintOrder[]): Promise<PrintOrder[]> {
+  if (orders.length === 0) return orders;
+  const orderIds = orders.map((o) => o.id);
+  const res = await pool.query(
+    `SELECT *
+       FROM quickcopy.order_files
+      WHERE order_id = ANY($1::TEXT[])
+      ORDER BY sort_order ASC`,
+    [orderIds]
+  );
+
+  const byOrder = new Map<string, OrderFileItem[]>();
+  for (const row of res.rows) {
+    const orderId = String(row.order_id);
+    const list = byOrder.get(orderId) ?? [];
+    list.push(mapOrderFileRow(row));
+    byOrder.set(orderId, list);
+  }
+
+  return orders.map((order) => {
+    const attached = byOrder.get(order.id);
+    if (attached && attached.length > 0) {
+      return { ...order, files: attached };
+    }
+    return {
+      ...order,
+      files: [
+        {
+          id: `legacy-${order.id}`,
+          fileId: order.fileId,
+          fileLabel: `${order.token}A`,
+          originalName: order.fileName,
+          mimeType: order.mimeType,
+          sizeBytes: order.fileSizeBytes,
+          pages: order.pages,
+          sortOrder: 0,
+          fileDeletedAt: order.fileDeletedAt,
+        },
+      ],
+    };
+  });
+}
+
 export const ordersDb = {
   async getAll(): Promise<PrintOrder[]> {
     const res = await pool.query(
@@ -554,7 +635,7 @@ export const ordersDb = {
           CASE WHEN status IN ('pending', 'printing') THEN needed_by ELSE NULL END ASC NULLS LAST,
           created_at DESC`
     );
-    return res.rows.map(mapOrderRow);
+    return attachOrderFiles(res.rows.map(mapOrderRow));
   },
 
   async countActive(): Promise<number> {
@@ -571,12 +652,16 @@ export const ordersDb = {
       'SELECT * FROM quickcopy.orders WHERE UPPER(token) = UPPER($1) ORDER BY created_at DESC LIMIT 1',
       [token]
     );
-    return res.rows[0] ? mapOrderRow(res.rows[0]) : null;
+    if (!res.rows[0]) return null;
+    const [order] = await attachOrderFiles([mapOrderRow(res.rows[0])]);
+    return order;
   },
 
   async findById(id: string): Promise<PrintOrder | null> {
     const res = await pool.query('SELECT * FROM quickcopy.orders WHERE id = $1 LIMIT 1', [id]);
-    return res.rows[0] ? mapOrderRow(res.rows[0]) : null;
+    if (!res.rows[0]) return null;
+    const [order] = await attachOrderFiles([mapOrderRow(res.rows[0])]);
+    return order;
   },
 
   async createWithToken(input: CreateOrderInput): Promise<PrintOrder> {
@@ -626,8 +711,35 @@ export const ordersDb = {
         ]
       );
 
+      const insertedFiles: OrderFileItem[] = [];
+      for (let idx = 0; idx < input.files.length; idx += 1) {
+        const f = input.files[idx];
+        const letter = String.fromCharCode(65 + idx); // A..I
+        const fileLabel = `${token}${letter}`;
+        const ofRes = await client.query(
+          `INSERT INTO quickcopy.order_files (
+             id, order_id, file_id, file_label, original_name,
+             mime_type, size_bytes, pages, sort_order
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING *`,
+          [
+            `of-${crypto.randomUUID()}`,
+            input.id,
+            f.fileId,
+            fileLabel,
+            f.originalName,
+            f.mimeType ?? null,
+            f.sizeBytes,
+            f.pages,
+            idx,
+          ]
+        );
+        insertedFiles.push(mapOrderFileRow(ofRes.rows[0]));
+      }
+
       await client.query('COMMIT');
-      return mapOrderRow(res.rows[0]);
+      return { ...mapOrderRow(res.rows[0]), files: insertedFiles };
     } catch (err) {
       await client.query('ROLLBACK').catch(() => {});
       throw err;
@@ -646,7 +758,9 @@ export const ordersDb = {
         RETURNING *`,
       [id, nextStatus, paidAt]
     );
-    return res.rows[0] ? mapOrderRow(res.rows[0]) : null;
+    if (!res.rows[0]) return null;
+    const [order] = await attachOrderFiles([mapOrderRow(res.rows[0])]);
+    return order;
   },
 };
 
@@ -775,40 +889,71 @@ function formatDayLabel(dateStr: string): string {
  */
 export async function purgeExpiredPaidFiles(): Promise<number> {
   const client = await pool.connect();
-  const storedNamesToDelete: string[] = [];
+  const storedNamesSet = new Set<string>();
 
   try {
     await client.query('BEGIN');
 
-    const expiredRes = await client.query(
-      `SELECT o.id AS order_id, o.file_id, f.stored_name
+    const expiredOrdersRes = await client.query(
+      `SELECT o.id AS order_id, o.file_id
          FROM quickcopy.orders AS o
-         LEFT JOIN quickcopy.uploaded_files AS f ON f.id = o.file_id
         WHERE o.status = 'completed'
           AND o.paid_at IS NOT NULL
           AND o.paid_at <= NOW() - ($1::INTEGER * INTERVAL '1 minute')
-          AND (o.file_id IS NOT NULL OR o.file_deleted_at IS NULL)
+          AND (
+            o.file_id IS NOT NULL
+            OR o.file_deleted_at IS NULL
+            OR EXISTS (
+              SELECT 1 FROM quickcopy.order_files AS of2
+               WHERE of2.order_id = o.id AND of2.file_id IS NOT NULL
+            )
+          )
         FOR UPDATE OF o`,
       [FILE_RETENTION_MINUTES]
     );
 
-    if (expiredRes.rows.length === 0) {
+    if (expiredOrdersRes.rows.length === 0) {
       await client.query('COMMIT');
       return 0;
     }
 
-    const orderIds = expiredRes.rows.map((r) => String(r.order_id));
-    const fileIds = expiredRes.rows
-      .map((r) => (r.file_id ? String(r.file_id) : null))
-      .filter((id): id is string => Boolean(id));
+    const orderIds = expiredOrdersRes.rows.map((r) => String(r.order_id));
 
-    for (const row of expiredRes.rows) {
-      if (row.stored_name) {
-        storedNamesToDelete.push(String(row.stored_name));
+    // Collect every attached uploaded_files ID from both orders and order_files
+    const fileIdSet = new Set<string>();
+    for (const row of expiredOrdersRes.rows) {
+      if (row.file_id) fileIdSet.add(String(row.file_id));
+    }
+
+    const ofRes = await client.query(
+      `SELECT file_id FROM quickcopy.order_files
+        WHERE order_id = ANY($1::TEXT[]) AND file_id IS NOT NULL`,
+      [orderIds]
+    );
+    for (const row of ofRes.rows) {
+      if (row.file_id) fileIdSet.add(String(row.file_id));
+    }
+
+    const fileIds = Array.from(fileIdSet);
+    if (fileIds.length > 0) {
+      const filesRes = await client.query(
+        'SELECT stored_name FROM quickcopy.uploaded_files WHERE id = ANY($1::TEXT[])',
+        [fileIds]
+      );
+      for (const row of filesRes.rows) {
+        if (row.stored_name) storedNamesSet.add(String(row.stored_name));
       }
     }
 
     // Detach file_id first (FK ON DELETE RESTRICT) and mark file_deleted_at
+    await client.query(
+      `UPDATE quickcopy.order_files
+          SET file_id = NULL,
+              file_deleted_at = COALESCE(file_deleted_at, NOW())
+        WHERE order_id = ANY($1::TEXT[])`,
+      [orderIds]
+    );
+
     await client.query(
       `UPDATE quickcopy.orders
           SET file_id = NULL,
@@ -817,7 +962,6 @@ export async function purgeExpiredPaidFiles(): Promise<number> {
       [orderIds]
     );
 
-    // Permanently remove file metadata rows from PostgreSQL
     if (fileIds.length > 0) {
       await client.query(
         'DELETE FROM quickcopy.uploaded_files WHERE id = ANY($1::TEXT[])',
@@ -833,12 +977,11 @@ export async function purgeExpiredPaidFiles(): Promise<number> {
     client.release();
   }
 
-  // Permanently remove binary files from disk (no backup)
-  for (const storedName of storedNamesToDelete) {
+  for (const storedName of storedNamesSet) {
     filesDb.deleteStoredBinary(storedName);
   }
 
-  return storedNamesToDelete.length;
+  return storedNamesSet.size;
 }
 
 /**
@@ -865,26 +1008,43 @@ export async function resetCompletedOrdersData(options?: {
     }
 
     const targetRes = await client.query(
-      `SELECT o.id AS order_id, o.file_id, f.stored_name
+      `SELECT o.id AS order_id, o.file_id
          FROM quickcopy.orders AS o
-         LEFT JOIN quickcopy.uploaded_files AS f ON f.id = o.file_id
         ${whereClause}
         FOR UPDATE OF o`,
       params
     );
 
     const orderIds = targetRes.rows.map((r) => String(r.order_id));
-    const fileIds = targetRes.rows
-      .map((r) => (r.file_id ? String(r.file_id) : null))
-      .filter((id): id is string => Boolean(id));
-
+    const fileIdSet = new Set<string>();
     for (const row of targetRes.rows) {
-      if (row.stored_name) {
-        storedNamesToDelete.push(String(row.stored_name));
+      if (row.file_id) fileIdSet.add(String(row.file_id));
+    }
+
+    if (orderIds.length > 0) {
+      const ofRes = await client.query(
+        `SELECT file_id FROM quickcopy.order_files
+          WHERE order_id = ANY($1::TEXT[]) AND file_id IS NOT NULL`,
+        [orderIds]
+      );
+      for (const row of ofRes.rows) {
+        if (row.file_id) fileIdSet.add(String(row.file_id));
+      }
+    }
+
+    const fileIds = Array.from(fileIdSet);
+    if (fileIds.length > 0) {
+      const filesRes = await client.query(
+        'SELECT stored_name FROM quickcopy.uploaded_files WHERE id = ANY($1::TEXT[])',
+        [fileIds]
+      );
+      for (const row of filesRes.rows) {
+        if (row.stored_name) storedNamesToDelete.push(String(row.stored_name));
       }
     }
 
     if (orderIds.length > 0) {
+      // order_files rows cascade-delete via FK ON DELETE CASCADE
       const delOrdersRes = await client.query(
         'DELETE FROM quickcopy.orders WHERE id = ANY($1::TEXT[])',
         [orderIds]

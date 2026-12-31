@@ -7,6 +7,7 @@ import {
 } from '../lib/store';
 import type {
   EarningsSummary,
+  OrderFileItem,
   OrderStatus,
   OwnerAccount,
   PrintOrder,
@@ -72,7 +73,10 @@ export function StaffDashboardView({
   onOwnerLogout,
 }: StaffDashboardViewProps) {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('active');
-  const [previewOrder, setPreviewOrder] = useState<PrintOrder | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    order: PrintOrder;
+    file?: OrderFileItem | null;
+  } | null>(null);
 
   const queueCounts = useMemo(() => {
     const waiting = orders.filter((o) => o.status === 'pending').length;
@@ -384,35 +388,65 @@ export function StaffDashboardView({
                             </td>
 
                             <td className="px-gutter-md py-gutter-md align-top">
-                              <div className="flex flex-wrap items-center gap-gutter-sm">
-                                <span className="font-body text-title-md text-light-on-surface break-words">
-                                  {order.fileName}
-                                </span>
-                                {fileDeleted ? (
-                                  <span className="shrink-0 inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-body text-label-sm whitespace-nowrap">
-                                    <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-                                      delete_outline
-                                    </span>
-                                    <span>File deleted</span>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setPreviewOrder(order)}
-                                    className={`shrink-0 inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm font-body text-label-sm transition-colors duration-100 whitespace-nowrap ${
-                                      order.status === 'printing'
-                                        ? 'bg-info-container text-on-info-container border border-info/40 hover:bg-info-container/80'
-                                        : 'bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high'
-                                    }`}
-                                  >
-                                    <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
-                                      print
-                                    </span>
-                                    <span>Print</span>
-                                  </button>
-                                )}
+                              <div className="flex flex-col gap-1.5">
+                                {(order.files && order.files.length > 0
+                                  ? order.files
+                                  : [
+                                      {
+                                        id: order.id,
+                                        fileId: order.fileId,
+                                        fileLabel: `${order.token}A`,
+                                        originalName: order.fileName,
+                                        mimeType: order.mimeType,
+                                        sizeBytes: order.fileSizeBytes,
+                                        pages: order.pages,
+                                        sortOrder: 0,
+                                        fileDeletedAt: order.fileDeletedAt,
+                                      },
+                                    ]
+                                ).map((file) => {
+                                  const isFileDeleted =
+                                    Boolean(file.fileDeletedAt) ||
+                                    (order.status === 'completed' && !file.fileId);
+                                  return (
+                                    <div key={file.id} className="flex flex-wrap items-center gap-gutter-xs">
+                                      <span className="shrink-0 font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-sm bg-light-surface-container-high text-light-primary tabular-nums">
+                                        {file.fileLabel}
+                                      </span>
+                                      <span className="font-body text-body-md font-semibold text-light-on-surface break-words">
+                                        {file.originalName}
+                                      </span>
+                                      <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                                        ({file.pages}p)
+                                      </span>
+                                      {isFileDeleted ? (
+                                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-body text-[11px] whitespace-nowrap">
+                                          <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                                            delete_outline
+                                          </span>
+                                          <span>Deleted</span>
+                                        </span>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewTarget({ order, file })}
+                                          className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-body text-label-sm transition-colors duration-100 whitespace-nowrap ${
+                                            order.status === 'printing'
+                                              ? 'bg-info-container text-on-info-container border border-info/40 hover:bg-info-container/80'
+                                              : 'bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high'
+                                          }`}
+                                        >
+                                          <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                            print
+                                          </span>
+                                          <span>Print</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                                 {retentionLabel && !fileDeleted && (
-                                  <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-mono text-[11px] font-semibold whitespace-nowrap">
+                                  <span className="self-start inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-mono text-[11px] font-semibold whitespace-nowrap">
                                     <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
                                       auto_delete
                                     </span>
@@ -421,7 +455,7 @@ export function StaffDashboardView({
                                 )}
                               </div>
                               <p className="font-body text-body-md text-light-on-surface-variant mt-gutter-xs">
-                                {order.pages}p · {order.color === 'bw' ? 'B&W' : 'Color'}{' '}
+                                {order.pages}p total · {order.color === 'bw' ? 'B&W' : 'Color'}{' '}
                                 {order.sides === 'double' ? 'Double-Sided' : 'Single-Sided'} ·{' '}
                                 {order.paperSize} · {order.copies}{' '}
                                 {order.copies === 1 ? 'copy' : 'copies'}
@@ -522,9 +556,10 @@ export function StaffDashboardView({
       </main>
 
       <DocumentPreviewModal
-        order={previewOrder}
+        order={previewTarget?.order ?? null}
+        selectedFile={previewTarget?.file ?? null}
         ownerToken={ownerToken}
-        onClose={() => setPreviewOrder(null)}
+        onClose={() => setPreviewTarget(null)}
       />
     </div>
   );

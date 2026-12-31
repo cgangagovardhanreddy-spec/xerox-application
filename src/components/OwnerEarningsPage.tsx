@@ -163,7 +163,9 @@ export function OwnerEarningsPage({
                   <td className="px-gutter-md py-gutter-sm align-top">
                     <div className="flex flex-wrap items-center gap-gutter-xs">
                       <span className="font-body text-body-md text-light-on-surface break-words">
-                        {order.fileName}
+                        {order.files && order.files.length > 1
+                          ? order.files.map((f) => `${f.fileLabel}`).join(', ')
+                          : order.fileName}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-body text-[11px] font-semibold whitespace-nowrap ${
