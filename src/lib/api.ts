@@ -325,6 +325,39 @@ export async function purgeAllHostOrders(
   };
 }
 
+export async function setHostOwnerPaused(
+  hostToken: string,
+  ownerId: string,
+  paused: boolean
+): Promise<{ paused: boolean; overview: HostOverviewPayload }> {
+  const response = await fetch(`/api/host/owners/${encodeURIComponent(ownerId)}/pause`, {
+    method: 'PATCH',
+    headers: ownerHeaders(hostToken, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ paused }),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not update owner account status.'));
+  }
+  return (await response.json()) as { paused: boolean; overview: HostOverviewPayload };
+}
+
+export async function deleteHostOwner(
+  hostToken: string,
+  ownerId: string
+): Promise<{ deletedOwnerId: string; overview: HostOverviewPayload }> {
+  const response = await fetch(`/api/host/owners/${encodeURIComponent(ownerId)}`, {
+    method: 'DELETE',
+    headers: ownerHeaders(hostToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not delete owner account.'));
+  }
+  return (await response.json()) as {
+    deletedOwnerId: string;
+    overview: HostOverviewPayload;
+  };
+}
+
 export async function updateHostCredentials(
   hostToken: string,
   payload: {

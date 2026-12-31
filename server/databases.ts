@@ -15,6 +15,7 @@ export interface StoredOwner {
   name: string;
   email: string;
   phone: string;
+  isPaused: boolean;
   passwordHash: string;
   createdAt: string;
 }
@@ -162,6 +163,7 @@ export interface HostOwnerOverview {
   ownerName: string;
   ownerEmail: string;
   ownerPhone: string;
+  isPaused: boolean;
   shopName: string;
   shopAddress: string;
   joinedAt: string;
@@ -217,6 +219,7 @@ function mapOwnerRow(row: Record<string, unknown>): StoredOwner {
     name: String(row.name),
     email: String(row.email),
     phone: String(row.phone ?? ''),
+    isPaused: Boolean(row.is_paused),
     passwordHash: String(row.password_hash ?? ''),
     createdAt: new Date(row.created_at as string | Date).toISOString(),
   };
@@ -323,14 +326,42 @@ export const ownersDb = {
     return res.rows[0] ? mapOwnerRow(res.rows[0]) : null;
   },
 
-  async insert(owner: StoredOwner): Promise<StoredOwner> {
+  async insert(owner: Omit<StoredOwner, 'isPaused'> & { isPaused?: boolean }): Promise<StoredOwner> {
     const res = await pool.query(
-      `INSERT INTO quickcopy.owners (id, name, email, phone, password_hash, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO quickcopy.owners (id, name, email, phone, is_paused, password_hash, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [owner.id, owner.name, owner.email, owner.phone, owner.passwordHash, owner.createdAt]
+      [
+        owner.id,
+        owner.name,
+        owner.email,
+        owner.phone,
+        Boolean(owner.isPaused),
+        owner.passwordHash,
+        owner.createdAt,
+      ]
     );
     return mapOwnerRow(res.rows[0]);
+  },
+
+  async setPaused(id: string, paused: boolean): Promise<StoredOwner | null> {
+    const res = await pool.query(
+      `UPDATE quickcopy.owners
+          SET is_paused = $2
+        WHERE id = $1
+        RETURNING *`,
+      [id, paused]
+    );
+    if (paused) {
+      await pool.query('DELETE FROM quickcopy.owner_sessions WHERE owner_id = $1', [id]);
+    }
+    return res.rows[0] ? mapOwnerRow(res.rows[0]) : null;
+  },
+
+  async deleteById(id: string): Promise<boolean> {
+    // owner_sessions rows cascade-delete via FK ON DELETE CASCADE
+    const res = await pool.query('DELETE FROM quickcopy.owners WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
   },
 
   async updateProfile(
@@ -373,6 +404,7 @@ export const sessionsDb = {
          JOIN quickcopy.owners AS o ON o.id = s.owner_id
         WHERE s.token_hash = $1
           AND s.expires_at > NOW()
+          AND o.is_paused = FALSE
         LIMIT 1`,
       [tokenHash]
     );
@@ -1134,7 +1166,7 @@ export async function getHostOverview(): Promise<HostOverviewPayload> {
         WHERE id = 1`
     ),
     pool.query(
-      `SELECT id, name, email, phone, created_at,
+      `SELECT id, name, email, phone, is_paused, created_at,
               pg_column_size(owners.*)::BIGINT AS row_bytes
          FROM quickcopy.owners
         ORDER BY created_at DESC`
@@ -1183,6 +1215,7 @@ export async function getHostOverview(): Promise<HostOverviewPayload> {
       ownerName: String(row.name),
       ownerEmail: String(row.email),
       ownerPhone: String(row.phone ?? ''),
+      isPaused: Boolean(row.is_paused),
       shopName,
       shopAddress,
       joinedAt: new Date(row.created_at as string | Date).toISOString(),

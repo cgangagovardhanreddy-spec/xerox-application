@@ -369,6 +369,12 @@ async function startServer(): Promise<void> {
         res.status(401).json({ error: 'Invalid owner email or password.' });
         return;
       }
+      if (matched.isPaused) {
+        res.status(403).json({
+          error: 'Your owner account has been paused by the host. Please contact support.',
+        });
+        return;
+      }
 
       const token = await sessionsDb.create(matched.id, SESSION_TTL_MS);
       res.json({ token, owner: toPublicOwner(matched) });
@@ -409,6 +415,11 @@ async function startServer(): Promise<void> {
           });
           return;
         }
+      } else if (owner.isPaused) {
+        res.status(403).json({
+          error: 'Your owner account has been paused by the host. Please contact support.',
+        });
+        return;
       }
 
       const token = await sessionsDb.create(owner.id, SESSION_TTL_MS);
@@ -554,6 +565,37 @@ async function startServer(): Promise<void> {
         deletedFiles: result.deletedFiles,
         overview,
       });
+    })
+  );
+
+  app.patch(
+    '/api/host/owners/:id/pause',
+    requireHost,
+    wrapAsync(async (req, res) => {
+      const ownerId = String(req.params.id || '');
+      const paused = Boolean(req.body?.paused);
+      const updated = await ownersDb.setPaused(ownerId, paused);
+      if (!updated) {
+        res.status(404).json({ error: 'Owner account not found.' });
+        return;
+      }
+      const overview = await getHostOverview();
+      res.json({ owner: toPublicOwner(updated), paused: updated.isPaused, overview });
+    })
+  );
+
+  app.delete(
+    '/api/host/owners/:id',
+    requireHost,
+    wrapAsync(async (req, res) => {
+      const ownerId = String(req.params.id || '');
+      const deleted = await ownersDb.deleteById(ownerId);
+      if (!deleted) {
+        res.status(404).json({ error: 'Owner account not found.' });
+        return;
+      }
+      const overview = await getHostOverview();
+      res.json({ deletedOwnerId: ownerId, overview });
     })
   );
 

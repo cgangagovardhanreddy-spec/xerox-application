@@ -80,6 +80,7 @@ export interface HostOwnerOverview {
   ownerName: string;
   ownerEmail: string;
   ownerPhone: string;
+  isPaused: boolean;
   shopName: string;
   shopAddress: string;
   joinedAt: string;

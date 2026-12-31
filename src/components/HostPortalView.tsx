@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  deleteHostOwner,
   fetchHostOverview,
   loginHostAccount,
   logoutHostAccount,
   purgeAllHostOrders,
+  setHostOwnerPaused,
   updateHostCredentials,
 } from '../lib/api';
 import type { HostOverviewPayload } from '../types';
@@ -58,6 +60,10 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
   const [purging, setPurging] = useState(false);
   const [purgeMsg, setPurgeMsg] = useState<string | null>(null);
   const [purgeErr, setPurgeErr] = useState<string | null>(null);
+
+  // Per-owner Pause / Resume / Delete state
+  const [busyOwnerId, setBusyOwnerId] = useState<string | null>(null);
+  const [confirmDeleteOwnerId, setConfirmDeleteOwnerId] = useState<string | null>(null);
 
   const loadOverview = useCallback(async (token: string) => {
     try {
@@ -178,6 +184,49 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
       );
     } finally {
       setPurging(false);
+    }
+  };
+
+  const handleToggleOwnerPause = async (ownerId: string, nextPaused: boolean) => {
+    if (!hostToken) return;
+    setPurgeErr(null);
+    setPurgeMsg(null);
+    setBusyOwnerId(ownerId);
+    try {
+      const res = await setHostOwnerPaused(hostToken, ownerId, nextPaused);
+      setOverview(res.overview);
+      setPurgeMsg(
+        nextPaused
+          ? 'Owner account paused. Their active sessions were signed out and login is blocked until resumed.'
+          : 'Owner account resumed. They can sign in again.'
+      );
+    } catch (err) {
+      setPurgeErr(
+        err instanceof Error ? err.message : 'Could not update owner account status.'
+      );
+    } finally {
+      setBusyOwnerId(null);
+    }
+  };
+
+  const handleConfirmDeleteOwner = async (ownerId: string, ownerName: string) => {
+    if (!hostToken) return;
+    setPurgeErr(null);
+    setPurgeMsg(null);
+    setBusyOwnerId(ownerId);
+    try {
+      const res = await deleteHostOwner(hostToken, ownerId);
+      setOverview(res.overview);
+      setConfirmDeleteOwnerId(null);
+      setPurgeMsg(
+        `Owner account "${ownerName}" was permanently deleted and removed from access.`
+      );
+    } catch (err) {
+      setPurgeErr(
+        err instanceof Error ? err.message : 'Could not delete owner account.'
+      );
+    } finally {
+      setBusyOwnerId(null);
     }
   };
 
@@ -484,13 +533,16 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
                   <th className="px-gutter-md py-gutter-sm font-body text-label-sm text-light-on-surface-variant text-right whitespace-nowrap">
                     Orders
                   </th>
+                  <th className="px-gutter-md py-gutter-sm font-body text-label-sm text-light-on-surface-variant text-right whitespace-nowrap">
+                    Account Actions
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-light-outline-variant">
                 {!overview || overview.owners.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={7}
                       className="px-gutter-md py-gutter-xl text-center font-body text-body-md text-light-on-surface-variant"
                     >
                       {overview
@@ -517,8 +569,21 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
                           Rows: {formatMb(row.dbUsageBytes / (1024 * 1024))} · Files: {formatMb(row.fileUsageBytes / (1024 * 1024))}
                         </span>
                       </td>
-                      <td className="px-gutter-md py-gutter-md align-top font-body text-body-md text-light-on-surface whitespace-nowrap">
-                        {row.ownerName}
+                      <td className="px-gutter-md py-gutter-md align-top whitespace-nowrap">
+                        <div className="flex items-center gap-gutter-xs">
+                          <span className="font-body text-body-md text-light-on-surface">
+                            {row.ownerName}
+                          </span>
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full font-body text-[11px] font-semibold whitespace-nowrap ${
+                              row.isPaused
+                                ? 'bg-warning-container text-on-warning-container'
+                                : 'bg-success-container text-on-success-container'
+                            }`}
+                          >
+                            {row.isPaused ? 'Paused' : 'Active'}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-gutter-md py-gutter-md align-top">
                         <span className="block font-mono text-mono-sm text-light-on-surface tabular-nums whitespace-nowrap">
@@ -539,6 +604,57 @@ export function HostPortalView({ onBackHome }: HostPortalViewProps) {
                         <span className="block text-[11px] text-light-on-surface-variant">
                           {row.activeOrders} active · {row.completedOrders} paid
                         </span>
+                      </td>
+                      <td className="px-gutter-md py-gutter-md align-top text-right whitespace-nowrap">
+                        {confirmDeleteOwnerId === row.ownerId ? (
+                          <div className="inline-flex items-center gap-gutter-xs">
+                            <button
+                              type="button"
+                              disabled={busyOwnerId === row.ownerId}
+                              onClick={() => void handleConfirmDeleteOwner(row.ownerId, row.ownerName)}
+                              className="px-gutter-sm py-1 rounded-sm bg-light-error text-white font-body text-label-sm hover:opacity-90 disabled:opacity-50"
+                            >
+                              {busyOwnerId === row.ownerId ? 'Deleting...' : 'Confirm Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyOwnerId === row.ownerId}
+                              onClick={() => setConfirmDeleteOwnerId(null)}
+                              className="px-gutter-sm py-1 rounded-sm bg-light-surface-container border border-light-outline-variant text-light-on-surface font-body text-label-sm"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-gutter-xs">
+                            <button
+                              type="button"
+                              disabled={busyOwnerId === row.ownerId}
+                              onClick={() => void handleToggleOwnerPause(row.ownerId, !row.isPaused)}
+                              className={`inline-flex items-center gap-1 px-gutter-sm py-1 rounded-sm font-body text-label-sm border transition-colors duration-100 disabled:opacity-50 ${
+                                row.isPaused
+                                  ? 'bg-success-container border-success/40 text-on-success-container hover:opacity-90'
+                                  : 'bg-warning-container border-warning/40 text-on-warning-container hover:opacity-90'
+                              }`}
+                            >
+                              <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                {row.isPaused ? 'play_arrow' : 'pause'}
+                              </span>
+                              <span>{row.isPaused ? 'Resume' : 'Pause'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyOwnerId === row.ownerId}
+                              onClick={() => setConfirmDeleteOwnerId(row.ownerId)}
+                              className="inline-flex items-center gap-1 px-gutter-sm py-1 rounded-sm bg-light-surface-container-lowest border border-light-error text-light-error font-body text-label-sm hover:bg-light-error-container/40 transition-colors duration-100 disabled:opacity-50"
+                            >
+                              <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                person_remove
+                              </span>
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))

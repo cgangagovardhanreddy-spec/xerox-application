@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS quickcopy.owners (
 ALTER TABLE quickcopy.owners
   ADD COLUMN IF NOT EXISTS phone VARCHAR(32) NOT NULL DEFAULT '';
 
+ALTER TABLE quickcopy.owners
+  ADD COLUMN IF NOT EXISTS is_paused BOOLEAN NOT NULL DEFAULT FALSE;
+
 CREATE UNIQUE INDEX IF NOT EXISTS uq_quickcopy_owners_email_lower
   ON quickcopy.owners (LOWER(email));
 
