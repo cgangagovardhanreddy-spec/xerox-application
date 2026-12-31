@@ -5,7 +5,7 @@ import {
   loginOwnerWithGoogle,
   setupOwnerAccount,
 } from '../lib/api';
-import { signInWithGooglePopup } from '../lib/googleAuth';
+import { getCachedGoogleAccessToken, signInWithGooglePopup } from '../lib/googleAuth';
 import type { OwnerAccount } from '../types';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
@@ -35,6 +35,8 @@ export function OwnerAuthGate({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [pendingGoogleToken, setPendingGoogleToken] = useState<string | null>(null);
+  const [pendingGoogleEmail, setPendingGoogleEmail] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -50,16 +52,57 @@ export function OwnerAuthGate({
     };
   }, []);
 
+  const validateSetupDetails = (): string | null => {
+    if (shopName.trim().length < 2) {
+      return 'Please enter your shop name.';
+    }
+    if (name.trim().length < 2) {
+      return 'Please enter the owner name.';
+    }
+    if (phone.replace(/\D/g, '').length < 7) {
+      return 'Please enter a valid owner phone number.';
+    }
+    if (shopAddress.trim().length < 5) {
+      return 'Please enter your shop address.';
+    }
+    return null;
+  };
+
+  const completeGoogleAuth = async (accessToken: string) => {
+    const res = await loginOwnerWithGoogle(accessToken, {
+      name: name.trim() || undefined,
+      shopName: shopName.trim() || undefined,
+      phone: phone.trim() || undefined,
+      shopAddress: shopAddress.trim() || undefined,
+    });
+    setPendingGoogleToken(null);
+    setPendingGoogleEmail(null);
+    setPassword('');
+    setConfirmPassword('');
+    onAuthenticated(res.token, res.owner);
+  };
+
   const handleGoogleSignIn = async () => {
     setError(null);
     setGoogleLoading(true);
     try {
       const { accessToken } = await signInWithGooglePopup();
-      const res = await loginOwnerWithGoogle(accessToken);
-      setPassword('');
-      setConfirmPassword('');
-      onAuthenticated(res.token, res.owner);
+      await completeGoogleAuth(accessToken);
     } catch (err) {
+      const typed = err as Error & {
+        needsProfile?: boolean;
+        googleProfile?: { name: string; email: string };
+      };
+      if (typed.needsProfile) {
+        const cached = getCachedGoogleAccessToken();
+        if (cached) {
+          setPendingGoogleToken(cached);
+          setPendingGoogleEmail(typed.googleProfile?.email ?? null);
+          if (!name.trim() && typed.googleProfile?.name) {
+            setName(typed.googleProfile.name);
+          }
+        }
+      }
       setError(
         err instanceof Error
           ? err.message
@@ -74,19 +117,29 @@ export function OwnerAuthGate({
     e.preventDefault();
     setError(null);
 
-      if (!hasOwner) {
-      if (shopName.trim().length < 2) {
-        setError('Please enter your shop name.');
+    if (!hasOwner) {
+      const profileError = validateSetupDetails();
+      if (profileError) {
+        setError(profileError);
         return;
       }
-      if (name.trim().length < 2) {
-        setError('Please enter the owner name.');
+
+      if (pendingGoogleToken) {
+        setSubmitting(true);
+        try {
+          await completeGoogleAuth(pendingGoogleToken);
+        } catch (err) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Could not finish creating account with Google.'
+          );
+        } finally {
+          setSubmitting(false);
+        }
         return;
       }
-      if (phone.trim() && phone.replace(/\D/g, '').length < 7) {
-        setError('Please enter a valid owner phone number.');
-        return;
-      }
+
       if (!email.trim() || !email.includes('@')) {
         setError('Please enter a valid owner email address.');
         return;
@@ -256,7 +309,7 @@ export function OwnerAuthGate({
 
                   <label className="flex flex-col gap-gutter-xs">
                     <span className="font-body text-label-lg text-light-on-surface">
-                      Owner Phone Number
+                      Owner Phone Number <span className="text-light-primary">*</span>
                     </span>
                     <div className="relative flex items-center">
                       <span
@@ -268,6 +321,7 @@ export function OwnerAuthGate({
                       <input
                         type="tel"
                         inputMode="numeric"
+                        required
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="Enter 10-digit mobile number"
@@ -275,86 +329,101 @@ export function OwnerAuthGate({
                       />
                     </div>
                   </label>
+
                   <label className="flex flex-col gap-gutter-xs">
                     <span className="font-body text-label-lg text-light-on-surface">
-                      Shop Address
+                      Shop Address <span className="text-light-primary">*</span>
                     </span>
                     <input
                       type="text"
+                      required
                       value={shopAddress}
                       onChange={(e) => setShopAddress(e.target.value)}
                       placeholder="e.g., Shop No. 4, Near Main College Gate"
                       className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                     />
                   </label>
+
+                  {pendingGoogleEmail && (
+                    <div
+                      role="status"
+                      className="bg-success-container border border-success/30 rounded-sm px-gutter-md py-gutter-sm font-body text-label-sm text-on-success-container"
+                    >
+                      Google verified (<strong>{pendingGoogleEmail}</strong>). Fill all 4 required fields above and click below to finish creating your account.
+                    </div>
+                  )}
                 </>
               )}
 
-              <label className="flex flex-col gap-gutter-xs">
-                <span className="font-body text-label-lg text-light-on-surface">
-                  Owner Email <span className="text-light-primary">*</span>
-                </span>
-                <div className="relative flex items-center">
-                  <span
-                    className="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant text-title-lg pointer-events-none"
-                    aria-hidden="true"
-                  >
-                    mail
-                  </span>
-                  <input
-                    type="email"
-                    autoComplete="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="owner@gmail.com"
-                    className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                  />
-                </div>
-              </label>
-
-              <label className="flex flex-col gap-gutter-xs">
-                <span className="font-body text-label-lg text-light-on-surface">
-                  Password <span className="text-light-primary">*</span>
-                </span>
-                <div className="relative flex items-center">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete={hasOwner ? 'current-password' : 'new-password'}
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={hasOwner ? 'Enter owner password' : 'At least 6 characters'}
-                    className="w-full pl-gutter-md pr-11 py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 w-8 h-8 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface"
-                  >
-                    <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                      {showPassword ? 'visibility_off' : 'visibility'}
+              {!pendingGoogleToken && (
+                <>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-body text-label-lg text-light-on-surface">
+                      Owner Email <span className="text-light-primary">*</span>
                     </span>
-                  </button>
-                </div>
-              </label>
+                    <div className="relative flex items-center">
+                      <span
+                        className="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant text-title-lg pointer-events-none"
+                        aria-hidden="true"
+                      >
+                        mail
+                      </span>
+                      <input
+                        type="email"
+                        autoComplete="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="owner@gmail.com"
+                        className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                      />
+                    </div>
+                  </label>
 
-              {!hasOwner && (
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-body text-label-lg text-light-on-surface">
-                    Confirm Password <span className="text-light-primary">*</span>
-                  </span>
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter password"
-                    className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                  />
-                </label>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-body text-label-lg text-light-on-surface">
+                      Password <span className="text-light-primary">*</span>
+                    </span>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete={hasOwner ? 'current-password' : 'new-password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={hasOwner ? 'Enter owner password' : 'At least 6 characters'}
+                        className="w-full pl-gutter-md pr-11 py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2 w-8 h-8 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface"
+                      >
+                        <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                          {showPassword ? 'visibility_off' : 'visibility'}
+                        </span>
+                      </button>
+                    </div>
+                  </label>
+
+                  {!hasOwner && (
+                    <label className="flex flex-col gap-gutter-xs">
+                      <span className="font-body text-label-lg text-light-on-surface">
+                        Confirm Password <span className="text-light-primary">*</span>
+                      </span>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Re-enter password"
+                        className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                      />
+                    </label>
+                  )}
+                </>
               )}
 
               <button
@@ -370,9 +439,11 @@ export function OwnerAuthGate({
                     ? hasOwner
                       ? 'Signing In...'
                       : 'Setting Up Owner Account...'
-                    : hasOwner
-                      ? 'Log In to Dashboard'
-                      : 'Create Owner Account & Open Dashboard'}
+                    : pendingGoogleToken
+                      ? 'Finish Creating Account with Google'
+                      : hasOwner
+                        ? 'Log In to Dashboard'
+                        : 'Create Owner Account & Open Dashboard'}
                 </span>
               </button>
             </form>

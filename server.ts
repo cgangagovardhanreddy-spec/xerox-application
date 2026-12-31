@@ -29,7 +29,7 @@ import {
 } from './server/databases';
 
 const PORT = Number(process.env.PORT) || 3000;
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days (stays signed in until logout or host revoke)
 const MAX_AUTH_ATTEMPTS_PER_WINDOW = 20;
 const RATE_WINDOW_MS = 60 * 1000;
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -314,12 +314,16 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Please enter the owner name (2–80 characters).' });
         return;
       }
-      if (rawShopName && (rawShopName.length < 2 || rawShopName.length > 120)) {
-        res.status(400).json({ error: 'Shop name must be between 2 and 120 characters.' });
+      if (!rawShopName || rawShopName.length < 2 || rawShopName.length > 120) {
+        res.status(400).json({ error: 'Please enter your shop name (2–120 characters).' });
         return;
       }
-      if (phoneDigits && phoneDigits.length < 7) {
+      if (!phoneDigits || phoneDigits.length < 7) {
         res.status(400).json({ error: 'Please enter a valid owner phone number.' });
+        return;
+      }
+      if (!rawShopAddress || rawShopAddress.length < 5) {
+        res.status(400).json({ error: 'Please enter your shop address.' });
         return;
       }
       if (!isValidEmail(email)) {
@@ -335,17 +339,15 @@ async function startServer(): Promise<void> {
         id: `own-${crypto.randomUUID()}`,
         name: rawName,
         email,
-        phone: phoneDigits ? formatIndianPhone(phoneDigits) : '',
+        phone: formatIndianPhone(phoneDigits),
         passwordHash: hashPassword(password),
         createdAt: new Date().toISOString(),
       });
 
-      if (rawShopName) {
-        await shopDb.setShopDetails({
-          shopName: rawShopName,
-          shopAddress: rawShopAddress,
-        });
-      }
+      await shopDb.setShopDetails({
+        shopName: rawShopName,
+        shopAddress: rawShopAddress,
+      });
 
       const token = await sessionsDb.create(owner.id, SESSION_TTL_MS);
       res.status(201).json({ token, owner: toPublicOwner(owner) });
@@ -401,13 +403,49 @@ async function startServer(): Promise<void> {
       let owner = await ownersDb.findByEmail(googleProfile.email);
       if (!owner) {
         if (!(await ownersDb.hasAny())) {
+          const rawOwnerName =
+            typeof req.body?.name === 'string' && req.body.name.trim()
+              ? req.body.name.trim()
+              : googleProfile.name;
+          const rawShopName =
+            typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
+          const rawShopAddress =
+            typeof req.body?.shopAddress === 'string'
+              ? req.body.shopAddress.trim().slice(0, 300)
+              : '';
+          const phoneDigits = normalizePhoneDigits(req.body?.phone);
+
+          if (
+            rawOwnerName.length < 2 ||
+            rawOwnerName.length > 80 ||
+            rawShopName.length < 2 ||
+            rawShopName.length > 120 ||
+            phoneDigits.length < 7 ||
+            rawShopAddress.length < 5
+          ) {
+            res.status(400).json({
+              needsProfile: true,
+              error:
+                'To create your owner account with Google, please enter your Shop Name, Owner Name, Phone Number, and Shop Address.',
+              googleProfile: {
+                name: rawOwnerName.slice(0, 80),
+                email: googleProfile.email,
+              },
+            });
+            return;
+          }
+
           owner = await ownersDb.insert({
             id: `own-${crypto.randomUUID()}`,
-            name: googleProfile.name,
+            name: rawOwnerName.slice(0, 80),
             email: googleProfile.email,
-            phone: '',
+            phone: formatIndianPhone(phoneDigits),
             passwordHash: '',
             createdAt: new Date().toISOString(),
+          });
+          await shopDb.setShopDetails({
+            shopName: rawShopName,
+            shopAddress: rawShopAddress,
           });
         } else {
           res.status(403).json({

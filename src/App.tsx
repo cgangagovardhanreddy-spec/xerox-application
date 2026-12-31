@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CustomerOrderView } from './components/CustomerOrderView';
 import { HostPortalView } from './components/HostPortalView';
 import { LandingPageView } from './components/LandingPageView';
@@ -15,6 +15,7 @@ import {
   fetchActiveQueueCount,
   fetchOrderStatusByToken,
   fetchOwnerEarnings,
+  fetchOwnerMe,
   fetchOwnerOrders,
   fetchShopState,
   logoutOwnerAccount,
@@ -84,6 +85,38 @@ function readInitialRoute(): {
   return { view: 'landing', ownerTab: 'queue', shopCode: null, authMode: undefined };
 }
 
+const OWNER_SESSION_STORAGE_KEY = 'quickcopy_owner_session_v1';
+
+function loadSavedOwnerSession(): { token: string; owner: OwnerAccount } | null {
+  try {
+    const raw = localStorage.getItem(OWNER_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token?: unknown; owner?: unknown };
+    if (typeof parsed.token === 'string' && parsed.token.length >= 32 && parsed.owner) {
+      return { token: parsed.token, owner: parsed.owner as OwnerAccount };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveOwnerSession(token: string, owner: OwnerAccount): void {
+  try {
+    localStorage.setItem(OWNER_SESSION_STORAGE_KEY, JSON.stringify({ token, owner }));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearOwnerSession(): void {
+  try {
+    localStorage.removeItem(OWNER_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function getCustomerOrdersStorageKey(shopCode: string | null): string {
   return `quickcopy_customer_orders_${shopCode || 'default'}`;
 }
@@ -134,9 +167,37 @@ export default function App() {
     initialRoute.shopCode
   );
 
-  // Owner auth session kept strictly in React memory (never persisted in localStorage)
-  const [ownerToken, setOwnerToken] = useState<string | null>(null);
-  const [currentOwner, setCurrentOwner] = useState<OwnerAccount | null>(null);
+  // Persist owner session in localStorage so refreshing never logs the owner out
+  // (session is only cleared when clicking Log Out, expiring, or being paused/deleted by host)
+  const initialOwnerSession = useMemo(() => loadSavedOwnerSession(), []);
+  const [ownerToken, setOwnerToken] = useState<string | null>(
+    initialOwnerSession?.token ?? null
+  );
+  const [currentOwner, setCurrentOwner] = useState<OwnerAccount | null>(
+    initialOwnerSession?.owner ?? null
+  );
+
+  // Verify saved owner session against the server on boot
+  useEffect(() => {
+    if (!ownerToken) return;
+    let active = true;
+    void fetchOwnerMe(ownerToken).then((verifiedOwner) => {
+      if (!active) return;
+      if (!verifiedOwner) {
+        clearOwnerSession();
+        setOwnerToken(null);
+        setCurrentOwner(null);
+        setOwnerOrders([]);
+        setEarnings(null);
+        return;
+      }
+      setCurrentOwner(verifiedOwner);
+      saveOwnerSession(ownerToken, verifiedOwner);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ownerToken]);
 
   const syncPublicData = useCallback(async () => {
     try {
@@ -163,7 +224,8 @@ export default function App() {
       setEarnings(earningsData);
       setActiveQueueCount(list.filter((o) => o.status !== 'completed').length);
     } catch {
-      // Session expired or invalid -> prompt owner sign-in again
+      // Session expired, paused, or revoked -> clear saved session and show login
+      clearOwnerSession();
       setOwnerToken(null);
       setCurrentOwner(null);
       setOwnerOrders([]);
@@ -269,6 +331,7 @@ export default function App() {
   );
 
   const handleOwnerAuthenticated = useCallback((token: string, owner: OwnerAccount) => {
+    saveOwnerSession(token, owner);
     setOwnerToken(token);
     setCurrentOwner(owner);
   }, []);
@@ -278,6 +341,7 @@ export default function App() {
       void logoutOwnerAccount(ownerToken);
     }
     void signOutGoogle();
+    clearOwnerSession();
     setOwnerToken(null);
     setCurrentOwner(null);
     setOwnerOrders([]);
@@ -360,6 +424,7 @@ export default function App() {
     }) => {
       if (!ownerToken) return;
       const payload = await updateOwnerProfileApi(ownerToken, profile);
+      saveOwnerSession(ownerToken, payload.owner);
       setCurrentOwner(payload.owner);
       setShop(payload.shop);
       setRateCard(payload.rateCard);

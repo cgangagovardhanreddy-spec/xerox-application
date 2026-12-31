@@ -224,16 +224,45 @@ export async function loginOwnerAccount(payload: {
   return (await response.json()) as OwnerAuthResponse;
 }
 
+export async function fetchOwnerMe(ownerToken: string): Promise<OwnerAccount | null> {
+  try {
+    const response = await fetch('/api/owner/me', {
+      headers: ownerHeaders(ownerToken),
+    });
+    if (!response.ok) return null;
+    const data = (await response.json()) as { owner: OwnerAccount };
+    return data.owner;
+  } catch {
+    return null;
+  }
+}
+
 export async function loginOwnerWithGoogle(
-  accessToken: string
+  accessToken: string,
+  profile?: { name?: string; shopName?: string; phone?: string; shopAddress?: string }
 ): Promise<OwnerAuthResponse> {
   const response = await fetch('/api/owner/google', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ accessToken }),
+    body: JSON.stringify({ accessToken, ...(profile ?? {}) }),
   });
   if (!response.ok) {
-    throw new Error(await readError(response, 'Could not sign in with Google.'));
+    let data: { error?: unknown; needsProfile?: boolean; googleProfile?: { name: string; email: string } } = {};
+    try {
+      data = (await response.json()) as typeof data;
+    } catch {
+      // ignore
+    }
+    const err = new Error(
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : 'Could not sign in with Google.'
+    ) as Error & { needsProfile?: boolean; googleProfile?: { name: string; email: string } };
+    if (data.needsProfile) {
+      err.needsProfile = true;
+      err.googleProfile = data.googleProfile;
+    }
+    throw err;
   }
   return (await response.json()) as OwnerAuthResponse;
 }
