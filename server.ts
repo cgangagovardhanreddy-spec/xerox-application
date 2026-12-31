@@ -897,6 +897,25 @@ async function startServer(): Promise<void> {
     })
   );
 
+  // Lightweight public check so a customer page refresh knows if its uploaded file still exists
+  app.get(
+    '/api/files/:id/check',
+    wrapAsync(async (req, res) => {
+      const id = String(req.params.id || '');
+      if (!id.startsWith('file-')) {
+        res.json({ exists: false });
+        return;
+      }
+      const meta = await filesDb.findMetaById(id);
+      if (!meta) {
+        res.json({ exists: false });
+        return;
+      }
+      const safePath = filesDb.resolveSafePath(meta);
+      res.json({ exists: Boolean(safePath) });
+    })
+  );
+
   // Only authenticated shop owner can preview/download customer documents
   app.get(
     '/api/files/:id',

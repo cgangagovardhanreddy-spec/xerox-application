@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { uploadDocumentFile } from '../lib/api';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { checkUploadedFileExists, uploadDocumentFile } from '../lib/api';
 import { detectDocumentPages, formatFileSize } from '../lib/pdfPages';
 import {
   BINDING_META,
@@ -25,6 +25,55 @@ interface CustomerOrderViewProps {
   onPlaceOrder: (
     order: Omit<PrintOrder, 'id' | 'token' | 'createdAt' | 'status' | 'printCost' | 'bindingCost' | 'totalCost'>
   ) => Promise<PrintOrder>;
+  onStartNewOrder: () => void;
+}
+
+interface SavedCustomerDraft {
+  fileName: string;
+  fileSizeBytes: number;
+  fileSourceLabel: string;
+  fileId?: string;
+  mimeType?: string;
+  pages: number;
+  pagesInput: string;
+  customerName: string;
+  customerPhone: string;
+  color: PrintColor;
+  sides: PrintSides;
+  binding: BindingType;
+  copies: number;
+  instructions: string;
+  customDeadline: string;
+}
+
+function getDraftStorageKey(shopCode: string | null): string {
+  return `quickcopy_customer_draft_${shopCode || 'default'}`;
+}
+
+function loadDraft(shopCode: string | null): Partial<SavedCustomerDraft> {
+  try {
+    const raw = localStorage.getItem(getDraftStorageKey(shopCode));
+    if (!raw) return {};
+    return JSON.parse(raw) as Partial<SavedCustomerDraft>;
+  } catch {
+    return {};
+  }
+}
+
+function saveDraft(shopCode: string | null, draft: SavedCustomerDraft): void {
+  try {
+    localStorage.setItem(getDraftStorageKey(shopCode), JSON.stringify(draft));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearDraft(shopCode: string | null): void {
+  try {
+    localStorage.removeItem(getDraftStorageKey(shopCode));
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 const BINDING_ORDER: BindingType[] = ['none', 'tape', 'spiral'];
@@ -36,36 +85,93 @@ export function CustomerOrderView({
   shop,
   scannedShopCode,
   onPlaceOrder,
+  onStartNewOrder,
 }: CustomerOrderViewProps) {
+  const initialDraft = useMemo(() => loadDraft(scannedShopCode), [scannedShopCode]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const confirmationRef = useRef<HTMLElement>(null);
   const uploadAttemptRef = useRef(0);
 
-  const [fileName, setFileName] = useState('');
-  const [fileSizeBytes, setFileSizeBytes] = useState(0);
-  const [fileSourceLabel, setFileSourceLabel] = useState('');
-  const [fileId, setFileId] = useState<string | undefined>(undefined);
-  const [mimeType, setMimeType] = useState<string | undefined>(undefined);
+  const [fileName, setFileName] = useState(initialDraft.fileName ?? '');
+  const [fileSizeBytes, setFileSizeBytes] = useState(initialDraft.fileSizeBytes ?? 0);
+  const [fileSourceLabel, setFileSourceLabel] = useState(initialDraft.fileSourceLabel ?? '');
+  const [fileId, setFileId] = useState<string | undefined>(initialDraft.fileId);
+  const [mimeType, setMimeType] = useState<string | undefined>(initialDraft.mimeType);
   const [isDetecting, setIsDetecting] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadProgress, setUploadProgress] = useState(initialDraft.fileId ? 100 : 0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  const [pages, setPages] = useState<number>(1);
-  const [pagesInput, setPagesInput] = useState<string>('1');
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [color, setColor] = useState<PrintColor>('bw');
-  const [sides, setSides] = useState<PrintSides>('double');
-  const [binding, setBinding] = useState<BindingType>('none');
-  const [copies, setCopies] = useState<number>(1);
-  const [instructions, setInstructions] = useState('');
-  const [customDeadline, setCustomDeadline] = useState('');
+  const [pages, setPages] = useState<number>(initialDraft.pages ?? 1);
+  const [pagesInput, setPagesInput] = useState<string>(initialDraft.pagesInput ?? '1');
+  const [customerName, setCustomerName] = useState(initialDraft.customerName ?? '');
+  const [customerPhone, setCustomerPhone] = useState(initialDraft.customerPhone ?? '');
+  const [color, setColor] = useState<PrintColor>(initialDraft.color ?? 'bw');
+  const [sides, setSides] = useState<PrintSides>(initialDraft.sides ?? 'double');
+  const [binding, setBinding] = useState<BindingType>(initialDraft.binding ?? 'none');
+  const [copies, setCopies] = useState<number>(initialDraft.copies ?? 1);
+  const [instructions, setInstructions] = useState(initialDraft.instructions ?? '');
+  const [customDeadline, setCustomDeadline] = useState(initialDraft.customDeadline ?? '');
 
   const [formError, setFormError] = useState<string | null>(null);
-  const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const activeOrder = placedOrders[0] ?? null;
+
+  // On refresh, verify that any restored draft fileId still exists on the server
+  useEffect(() => {
+    if (activeOrder || !initialDraft.fileId) return;
+    let active = true;
+    void checkUploadedFileExists(initialDraft.fileId).then((exists) => {
+      if (!active || exists) return;
+      setFileId(undefined);
+      setUploadProgress(0);
+      setUploadError('Your previously uploaded file expired on the server. Please upload it again.');
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeOrder, initialDraft.fileId]);
+
+  // Persist customer draft (including uploaded fileId & specs) so refreshing never loses it
+  useEffect(() => {
+    if (activeOrder) return;
+    saveDraft(scannedShopCode, {
+      fileName,
+      fileSizeBytes,
+      fileSourceLabel,
+      fileId,
+      mimeType,
+      pages,
+      pagesInput,
+      customerName,
+      customerPhone,
+      color,
+      sides,
+      binding,
+      copies,
+      instructions,
+      customDeadline,
+    });
+  }, [
+    activeOrder,
+    scannedShopCode,
+    fileName,
+    fileSizeBytes,
+    fileSourceLabel,
+    fileId,
+    mimeType,
+    pages,
+    pagesInput,
+    customerName,
+    customerPhone,
+    color,
+    sides,
+    binding,
+    copies,
+    instructions,
+    customDeadline,
+  ]);
 
   const isInvalidQrLink =
     Boolean(scannedShopCode) && scannedShopCode !== shop.qrCode;
@@ -77,11 +183,6 @@ export function CustomerOrderView({
         rateCard
       ),
     [pages, color, sides, binding, copies, rateCard]
-  );
-
-  const placedOrder = useMemo(
-    () => (placedOrderId ? placedOrders.find((o) => o.id === placedOrderId) ?? null : null),
-    [placedOrders, placedOrderId]
   );
 
   const isPdfFile =
@@ -225,7 +326,7 @@ export function CustomerOrderView({
     setIsSubmitting(true);
 
     try {
-      const created = await onPlaceOrder({
+      await onPlaceOrder({
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
         fileName,
@@ -243,10 +344,19 @@ export function CustomerOrderView({
         neededBy: neededByIso,
       });
 
-      setPlacedOrderId(created.id);
-      requestAnimationFrame(() => {
-        confirmationRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
+      clearDraft(scannedShopCode);
+      setFileName('');
+      setFileSizeBytes(0);
+      setFileSourceLabel('');
+      setFileId(undefined);
+      setMimeType(undefined);
+      setUploadProgress(0);
+      setUploadError(null);
+      setPages(1);
+      setPagesInput('1');
+      setInstructions('');
+      setCustomDeadline('');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not place your order.');
     } finally {
@@ -268,6 +378,190 @@ export function CustomerOrderView({
   const bwDoubleLabel = formatINR(rateCard.bwDouble, rateCard.bwDouble % 1 !== 0);
   const colorSingleLabel = formatINR(rateCard.colorSingle);
   const colorDoubleLabel = formatINR(rateCard.colorDouble, rateCard.colorDouble % 1 !== 0);
+
+  // Frozen Live Order Tracking Screen (stays locked across refresh until Paid at Counter)
+  if (activeOrder) {
+    const isPaid = activeOrder.status === 'completed';
+    const orderIdx = ['pending', 'printing', 'ready', 'completed'].indexOf(
+      activeOrder.status
+    );
+    const bindingMeta = BINDING_META[activeOrder.binding];
+
+    return (
+      <div className="min-h-screen max-w-md mx-auto bg-light-surface flex flex-col border-x border-light-outline-variant/40">
+        <header className="sticky top-0 z-20 bg-light-surface-container-lowest border-b border-light-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm">
+          <div className="flex items-center gap-gutter-sm min-w-0">
+            <div className="w-9 h-9 rounded-sm bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                print
+              </span>
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-headline text-title-lg text-light-on-surface truncate">
+                {shop.shopName}
+              </h1>
+              <p className="font-body text-label-sm text-light-on-surface-variant truncate">
+                Live Order Status
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container border border-light-outline-variant font-mono text-mono-sm text-light-on-surface tabular-nums whitespace-nowrap">
+            Queue: {activeQueueCount}
+          </span>
+        </header>
+
+        <main className="flex-1 px-gutter-md py-gutter-lg flex flex-col gap-gutter-md">
+          <section
+            aria-live="polite"
+            className={`bg-light-surface-container-lowest border-2 rounded-lg p-gutter-lg flex flex-col gap-gutter-md ${
+              isPaid ? 'border-success' : 'border-light-primary'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-gutter-sm">
+              <span
+                className={`px-gutter-sm py-gutter-xs rounded-full font-body text-label-sm ${
+                  ORDER_STATUS_META[activeOrder.status].pillClass
+                }`}
+              >
+                {ORDER_STATUS_META[activeOrder.status].label}
+              </span>
+              {!isPaid && (
+                <span className="inline-flex items-center gap-1 font-body text-[11px] text-light-on-surface-variant">
+                  <span className="w-2 h-2 rounded-full bg-light-primary animate-pulse" aria-hidden="true" />
+                  Live
+                </span>
+              )}
+            </div>
+
+            <div className="text-center py-gutter-sm bg-light-surface-container-low rounded border border-light-outline-variant">
+              <span className="block font-body text-label-sm text-light-on-surface-variant">
+                Your Counter Token
+              </span>
+              <span className="block font-mono text-display-lg text-light-primary tabular-nums mt-0.5">
+                {activeOrder.token}
+              </span>
+            </div>
+
+            <p className="font-body text-body-md text-light-on-surface text-center">
+              {ORDER_STATUS_META[activeOrder.status].customerNote}
+            </p>
+
+            {/* 4-Step Live Progress Bar */}
+            <div className="grid grid-cols-4 gap-1.5 pt-gutter-xs" aria-label="Order progress">
+              {(['pending', 'printing', 'ready', 'completed'] as const).map((step, idx) => {
+                const active = idx <= orderIdx;
+                return (
+                  <div key={step} className="flex flex-col gap-1">
+                    <div
+                      className={`h-2 rounded-full transition-colors duration-200 ${
+                        active
+                          ? isPaid
+                            ? 'bg-success'
+                            : 'bg-light-primary'
+                          : 'bg-light-surface-container-high'
+                      }`}
+                    />
+                    <span
+                      className={`font-body text-[11px] text-center truncate ${
+                        active ? 'text-light-on-surface font-semibold' : 'text-light-on-surface-variant'
+                      }`}
+                    >
+                      {ORDER_STATUS_META[step].shortLabel}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <dl className="pt-gutter-sm border-t border-light-outline-variant flex flex-col gap-gutter-xs font-body text-body-md">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <dt className="text-light-on-surface-variant">Customer</dt>
+                <dd className="text-light-on-surface font-semibold text-right">
+                  {activeOrder.customerName}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <dt className="text-light-on-surface-variant">Phone</dt>
+                <dd className="font-mono text-mono-sm text-light-on-surface tabular-nums">
+                  {activeOrder.customerPhone}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-gutter-sm">
+                <dt className="text-light-on-surface-variant shrink-0">Document</dt>
+                <dd className="text-light-on-surface text-right break-all">
+                  {activeOrder.fileName}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <dt className="text-light-on-surface-variant">Specs</dt>
+                <dd className="text-light-on-surface text-right">
+                  {activeOrder.pages}p · {activeOrder.color === 'bw' ? 'B&W' : 'Color'}{' '}
+                  {activeOrder.sides === 'double' ? 'Double' : 'Single'} · {activeOrder.copies}x
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <dt className="text-light-on-surface-variant">Binding</dt>
+                <dd className="text-light-on-surface text-right">{bindingMeta.name}</dd>
+              </div>
+              {activeOrder.neededBy && (
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <dt className="text-light-on-surface-variant">Print Before</dt>
+                  <dd className="font-mono text-mono-sm text-light-primary text-right">
+                    {new Date(activeOrder.neededBy).toLocaleString('en-IN', {
+                      weekday: 'short',
+                      day: 'numeric',
+                      month: 'short',
+                      hour: 'numeric',
+                      minute: '2-digit',
+                      hour12: true,
+                    })}
+                  </dd>
+                </div>
+              )}
+              <div className="pt-gutter-xs mt-gutter-xs border-t border-light-outline-variant flex items-center justify-between gap-gutter-sm">
+                <dt className="font-headline text-title-md text-light-on-surface">
+                  {isPaid ? 'Total Paid' : 'Pay at Counter'}
+                </dt>
+                <dd className={`font-mono text-mono-lg tabular-nums ${isPaid ? 'text-success' : 'text-light-primary'}`}>
+                  {formatINR(activeOrder.totalCost, true)}
+                </dd>
+              </div>
+            </dl>
+
+            {isPaid ? (
+              <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
+                <div className="rounded-sm bg-success-container border border-success/30 px-gutter-md py-gutter-sm flex items-center justify-center gap-gutter-xs font-body text-label-lg text-on-success-container">
+                  <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                    check_circle
+                  </span>
+                  <span>Paid at Counter · Order Completed</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearDraft(scannedShopCode);
+                    onStartNewOrder();
+                  }}
+                  className="w-full min-h-[48px] px-gutter-lg py-gutter-sm rounded-sm bg-light-primary text-light-on-primary font-body text-label-lg hover:bg-light-primary-container transition-colors duration-100"
+                >
+                  Start New Order
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-sm bg-light-surface-container-low border border-light-outline-variant px-gutter-md py-gutter-sm flex items-start gap-gutter-xs font-body text-label-sm text-light-on-surface-variant">
+                <span className="material-symbols-outlined text-title-md text-light-primary shrink-0" aria-hidden="true">
+                  lock
+                </span>
+                <span>
+                  This screen stays locked until your order is marked <strong>Paid at Counter</strong>. You can safely refresh or reopen this page anytime.
+                </span>
+              </div>
+            )}
+          </section>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen max-w-md mx-auto bg-light-surface flex flex-col border-x border-light-outline-variant/40">
@@ -838,82 +1132,6 @@ export function CustomerOrderView({
           >
             {formError}
           </div>
-        )}
-
-        {/* Inline Confirmation Card (shown after generating order token) */}
-        {placedOrder && (
-          <section
-            ref={confirmationRef}
-            aria-live="polite"
-            className="bg-light-surface-container-lowest border-2 border-light-primary rounded p-gutter-md flex flex-col gap-gutter-sm"
-          >
-            <div className="flex items-center justify-between gap-gutter-sm">
-              <span
-                className={`px-gutter-sm py-gutter-xs rounded-full font-body text-label-sm ${
-                  ORDER_STATUS_META[placedOrder.status].pillClass
-                }`}
-              >
-                Order Placed · {ORDER_STATUS_META[placedOrder.status].label}
-              </span>
-              <span className="font-mono text-mono-lg text-light-primary tabular-nums">
-                {placedOrder.token}
-              </span>
-            </div>
-
-            <p className="font-body text-body-md text-light-on-surface">
-              Show token <strong className="font-mono">{placedOrder.token}</strong> at the counter.{' '}
-              {ORDER_STATUS_META[placedOrder.status].customerNote}
-            </p>
-
-            {placedOrder.neededBy && (
-              <p className="font-mono text-mono-sm text-light-primary">
-                Requested print before:{' '}
-                {new Date(placedOrder.neededBy).toLocaleString('en-IN', {
-                  weekday: 'short',
-                  day: 'numeric',
-                  month: 'short',
-                  hour: 'numeric',
-                  minute: '2-digit',
-                  hour12: true,
-                })}
-              </p>
-            )}
-
-            {/* Step Tracker */}
-            <div className="grid grid-cols-4 gap-1 pt-gutter-xs" aria-label="Order progress">
-              {(['pending', 'printing', 'ready', 'completed'] as const).map((step, idx) => {
-                const orderIdx = ['pending', 'printing', 'ready', 'completed'].indexOf(
-                  placedOrder.status
-                );
-                const active = idx <= orderIdx;
-                return (
-                  <div key={step} className="flex flex-col gap-1">
-                    <div
-                      className={`h-1.5 rounded-full transition-colors duration-200 ${
-                        active ? 'bg-light-primary' : 'bg-light-surface-container-high'
-                      }`}
-                    />
-                    <span
-                      className={`font-body text-[11px] truncate ${
-                        active ? 'text-light-on-surface font-semibold' : 'text-light-on-surface-variant'
-                      }`}
-                    >
-                      {ORDER_STATUS_META[step].shortLabel}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between gap-gutter-sm">
-              <span className="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">
-                {placedOrder.pages}p · {placedOrder.copies}x · {formatINR(placedOrder.totalCost, true)}
-              </span>
-              <span className="font-body text-label-sm text-light-on-surface-variant whitespace-nowrap">
-                Pay at counter on pickup
-              </span>
-            </div>
-          </section>
         )}
 
         {/* Footer note */}

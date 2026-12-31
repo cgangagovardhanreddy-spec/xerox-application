@@ -68,11 +68,29 @@ export async function fetchActiveQueueCount(): Promise<number> {
   return data.activeCount;
 }
 
-export async function fetchOrderStatusByToken(token: string): Promise<Partial<PrintOrder> | null> {
-  const response = await fetch(`/api/orders/status/${encodeURIComponent(token)}`);
-  if (!response.ok) return null;
-  const data = (await response.json()) as { order: Partial<PrintOrder> };
-  return data.order;
+export async function checkUploadedFileExists(fileId: string): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/files/${encodeURIComponent(fileId)}/check`);
+    if (!response.ok) return false;
+    const data = (await response.json()) as { exists?: boolean };
+    return Boolean(data.exists);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchOrderStatusByToken(
+  token: string
+): Promise<{ found: boolean; order: Partial<PrintOrder> | null }> {
+  try {
+    const response = await fetch(`/api/orders/status/${encodeURIComponent(token)}`);
+    if (response.status === 404) return { found: false, order: null };
+    if (!response.ok) return { found: true, order: null };
+    const data = (await response.json()) as { order: Partial<PrintOrder> };
+    return { found: true, order: data.order };
+  } catch {
+    return { found: true, order: null };
+  }
 }
 
 export async function createOrderApi(

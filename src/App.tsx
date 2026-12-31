@@ -84,6 +84,34 @@ function readInitialRoute(): {
   return { view: 'landing', ownerTab: 'queue', shopCode: null, authMode: undefined };
 }
 
+function getCustomerOrdersStorageKey(shopCode: string | null): string {
+  return `quickcopy_customer_orders_${shopCode || 'default'}`;
+}
+
+function loadSavedCustomerOrders(shopCode: string | null): PrintOrder[] {
+  try {
+    const raw = localStorage.getItem(getCustomerOrdersStorageKey(shopCode));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PrintOrder[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomerOrders(shopCode: string | null, orders: PrintOrder[]): void {
+  try {
+    const key = getCustomerOrdersStorageKey(shopCode);
+    if (orders.length === 0) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, JSON.stringify(orders.slice(0, 5)));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export default function App() {
   const initialRoute = readInitialRoute();
   const initial = createInitialState();
@@ -92,10 +120,12 @@ export default function App() {
   const [rateCard, setRateCard] = useState<RateCard>(initial.rateCard);
   const [activeQueueCount, setActiveQueueCount] = useState<number>(0);
 
-  // Separate data slices: owner sees all orders; customers only track orders placed in this session
+  // Separate data slices: owner sees all orders; customers persist their own active order across refresh
   const [ownerOrders, setOwnerOrders] = useState<PrintOrder[]>([]);
   const [earnings, setEarnings] = useState<EarningsSummary | null>(null);
-  const [placedOrders, setPlacedOrders] = useState<PrintOrder[]>([]);
+  const [placedOrders, setPlacedOrders] = useState<PrintOrder[]>(() =>
+    initialRoute.view === 'customer' ? loadSavedCustomerOrders(initialRoute.shopCode) : []
+  );
 
   const [activeView, setActiveView] = useState<ActiveView>(initialRoute.view);
   const [ownerTab, setOwnerTab] = useState<OwnerTab>(initialRoute.ownerTab);
@@ -141,10 +171,23 @@ export default function App() {
     }
   }, [ownerToken]);
 
+  // Keep customer's saved orders in sync with localStorage so refreshes preserve the active token screen
+  useEffect(() => {
+    if (activeView === 'customer') {
+      saveCustomerOrders(scannedShopCode, placedOrders);
+    }
+  }, [activeView, scannedShopCode, placedOrders]);
+
   const syncPlacedOrderStatus = useCallback(async () => {
     if (placedOrders.length === 0) return;
     const latest = placedOrders[0];
-    const statusUpdate = await fetchOrderStatusByToken(latest.token);
+    const result = await fetchOrderStatusByToken(latest.token);
+    if (!result.found) {
+      // Order was purged/reset on the server -> unfreeze so customer can start fresh
+      setPlacedOrders((prev) => prev.filter((o) => o.token !== latest.token));
+      return;
+    }
+    const statusUpdate = result.order;
     if (statusUpdate && statusUpdate.status && statusUpdate.status !== latest.status) {
       setPlacedOrders((prev) =>
         prev.map((o) =>
@@ -155,6 +198,11 @@ export default function App() {
       );
     }
   }, [placedOrders]);
+
+  const handleClearCompletedOrder = useCallback(() => {
+    setPlacedOrders([]);
+    saveCustomerOrders(scannedShopCode, []);
+  }, [scannedShopCode]);
 
   useEffect(() => {
     void syncPublicData();
@@ -383,6 +431,7 @@ export default function App() {
       shop={shop}
       scannedShopCode={scannedShopCode}
       onPlaceOrder={handlePlaceOrder}
+      onStartNewOrder={handleClearCompletedOrder}
     />
   );
 }
