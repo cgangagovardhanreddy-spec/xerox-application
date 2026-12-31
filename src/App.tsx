@@ -8,7 +8,7 @@ import { CustomerOrderView } from './components/CustomerOrderView';
 import { HostPortalView } from './components/HostPortalView';
 import { LandingPageView } from './components/LandingPageView';
 import { OwnerAuthGate } from './components/OwnerAuthGate';
-import { StaffDashboardView, type OwnerTab } from './components/StaffDashboardView';
+import { OwnerDashboardView, type OwnerTab } from './components/OwnerDashboardView';
 import {
   advanceOrderApi,
   createOrderApi,
@@ -464,7 +464,7 @@ export default function App() {
 
   if (activeView === 'owner') {
     return ownerToken && currentOwner ? (
-      <StaffDashboardView
+      <OwnerDashboardView
         activeTab={ownerTab}
         owner={currentOwner}
         ownerToken={ownerToken}

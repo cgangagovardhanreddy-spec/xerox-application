@@ -21,7 +21,7 @@ import { OwnerQrPage } from './OwnerQrPage';
 
 export type OwnerTab = 'queue' | 'qr' | 'earnings' | 'profile';
 
-interface StaffDashboardViewProps {
+interface OwnerDashboardViewProps {
   activeTab: OwnerTab;
   owner: OwnerAccount;
   ownerToken: string;
@@ -54,7 +54,7 @@ const NAV_TABS: Array<{ id: OwnerTab; label: string; icon: string }> = [
   { id: 'profile', label: 'Shop Profile', icon: 'storefront' },
 ];
 
-export function StaffDashboardView({
+export function OwnerDashboardView({
   activeTab,
   owner,
   ownerToken,
@@ -71,7 +71,7 @@ export function StaffDashboardView({
   onRegenerateQr,
   onOpenCustomerOrder,
   onOwnerLogout,
-}: StaffDashboardViewProps) {
+}: OwnerDashboardViewProps) {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('active');
   const [previewTarget, setPreviewTarget] = useState<{
     order: PrintOrder;
