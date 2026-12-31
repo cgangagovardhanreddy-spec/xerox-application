@@ -104,21 +104,59 @@ export async function createOrderApi(
   return data.order;
 }
 
-export async function uploadDocumentFile(file: File): Promise<UploadedFileResponse> {
-  const response = await fetch('/api/files', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/octet-stream',
-      'X-File-Name': encodeURIComponent(file.name),
-      'X-File-Type': file.type || 'application/octet-stream',
-    },
-    body: file,
+export function uploadDocumentFile(
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<UploadedFileResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/files', true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-File-Type', file.type || 'application/octet-stream');
+    xhr.timeout = 120_000;
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+        onProgress?.(percent);
+      }
+    };
+
+    xhr.onload = () => {
+      let data: { file?: UploadedFileResponse; error?: unknown } | null = null;
+      try {
+        data = JSON.parse(xhr.responseText) as {
+          file?: UploadedFileResponse;
+          error?: unknown;
+        };
+      } catch {
+        data = null;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && data?.file) {
+        onProgress?.(100);
+        resolve(data.file);
+        return;
+      }
+
+      const errorMessage =
+        typeof data?.error === 'string' && data.error.trim()
+          ? data.error
+          : 'Could not upload file. Please try again.';
+      reject(new Error(errorMessage));
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('Network error while uploading file. Please check your connection and try again.'));
+    };
+
+    xhr.ontimeout = () => {
+      reject(new Error('Upload timed out. Please check your connection and try again.'));
+    };
+
+    xhr.send(file);
   });
-  if (!response.ok) {
-    throw new Error(await readError(response, 'Could not upload file.'));
-  }
-  const data = (await response.json()) as { file: UploadedFileResponse };
-  return data.file;
 }
 
 // ---------------------------------------------------------------------------

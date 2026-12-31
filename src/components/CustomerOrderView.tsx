@@ -41,6 +41,7 @@ export function CustomerOrderView({
 }: CustomerOrderViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const confirmationRef = useRef<HTMLElement>(null);
+  const uploadAttemptRef = useRef(0);
 
   const [fileName, setFileName] = useState('');
   const [fileSizeBytes, setFileSizeBytes] = useState(0);
@@ -48,6 +49,9 @@ export function CustomerOrderView({
   const [fileId, setFileId] = useState<string | undefined>(undefined);
   const [mimeType, setMimeType] = useState<string | undefined>(undefined);
   const [isDetecting, setIsDetecting] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
   const [pages, setPages] = useState<number>(1);
@@ -82,39 +86,63 @@ export function CustomerOrderView({
     [placedOrders, placedOrderId]
   );
 
+  const isPdfFile =
+    mimeType === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf');
+  const docLabel = isPdfFile ? 'PDF' : 'Document';
+
   const handleSelectedFile = async (file: File) => {
+    const attemptId = uploadAttemptRef.current + 1;
+    uploadAttemptRef.current = attemptId;
+
     setFormError(null);
+    setUploadError(null);
+    setFileId(undefined);
     setFileName(file.name);
     setFileSizeBytes(file.size);
     setMimeType(file.type || undefined);
     setIsDetecting(true);
+    setIsUploading(true);
+    setUploadProgress(0);
+
+    // Run local page detection independently so the page count updates right away
+    void detectDocumentPages(file)
+      .then((result) => {
+        if (uploadAttemptRef.current !== attemptId) return;
+        setFileSourceLabel(result.sourceLabel);
+        if (result.pages !== null) {
+          setPages(result.pages);
+          setPagesInput(String(result.pages));
+        }
+      })
+      .finally(() => {
+        if (uploadAttemptRef.current === attemptId) {
+          setIsDetecting(false);
+        }
+      });
 
     try {
-      const [uploaded, result] = await Promise.all([
-        uploadDocumentFile(file),
-        detectDocumentPages(file),
-      ]);
+      const uploaded = await uploadDocumentFile(file, (percent) => {
+        if (uploadAttemptRef.current === attemptId) {
+          setUploadProgress(percent);
+        }
+      });
+      if (uploadAttemptRef.current !== attemptId) return;
       setFileId(uploaded.id);
-      setFileSourceLabel(result.sourceLabel);
-      if (result.pages !== null) {
-        setPages(result.pages);
-        setPagesInput(String(result.pages));
-      }
+      setUploadProgress(100);
+      setUploadError(null);
     } catch (err) {
+      if (uploadAttemptRef.current !== attemptId) return;
       setFileId(undefined);
-      const result = await detectDocumentPages(file);
-      setFileSourceLabel(result.sourceLabel);
-      if (result.pages !== null) {
-        setPages(result.pages);
-        setPagesInput(String(result.pages));
-      }
-      setFormError(
+      setUploadProgress(0);
+      const message =
         err instanceof Error
           ? err.message
-          : 'File could not be uploaded to the shop file database.'
-      );
+          : 'File could not be uploaded. Please try again.';
+      setUploadError(message);
     } finally {
-      setIsDetecting(false);
+      if (uploadAttemptRef.current === attemptId) {
+        setIsUploading(false);
+      }
     }
   };
 
@@ -160,8 +188,16 @@ export function CustomerOrderView({
       setFormError('This QR link is no longer active. Please scan the latest QR code at the counter.');
       return;
     }
+    if (isUploading) {
+      setFormError(`Please wait — your ${docLabel} is still uploading (${uploadProgress}%).`);
+      return;
+    }
     if (!fileId || !fileName) {
-      setFormError('Please upload your PDF or document before generating a token.');
+      setFormError(
+        uploadError
+          ? `Upload failed: ${uploadError}`
+          : 'Please upload your PDF or document before generating a token.'
+      );
       return;
     }
     if (!customerName.trim()) {
@@ -383,14 +419,88 @@ export function CustomerOrderView({
               </div>
             )}
 
+            {/* Upload Progress / Uploaded Confirmation / Error Box */}
+            {isUploading && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-sm bg-info-container/60 border border-info/30 px-gutter-sm py-gutter-sm flex flex-col gap-gutter-xs"
+              >
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <div className="flex items-center gap-gutter-xs min-w-0">
+                    <span className="w-3.5 h-3.5 rounded-full border-2 border-info border-t-transparent animate-spin shrink-0" aria-hidden="true" />
+                    <span className="font-body text-label-sm text-on-info-container truncate">
+                      {uploadProgress >= 100
+                        ? `Saving ${docLabel} to server...`
+                        : `Uploading ${docLabel}...`}
+                    </span>
+                  </div>
+                  <span className="font-mono text-mono-sm font-semibold text-on-info-container tabular-nums shrink-0">
+                    {uploadProgress}%
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-light-surface-container-lowest overflow-hidden border border-info/20">
+                  <div
+                    className="h-full bg-info transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {!isUploading && fileId && !uploadError && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-sm bg-success-container border border-success/30 px-gutter-sm py-gutter-sm flex items-center gap-gutter-xs"
+              >
+                <span className="material-symbols-outlined text-title-md text-success shrink-0" aria-hidden="true">
+                  check_circle
+                </span>
+                <div className="min-w-0">
+                  <p className="font-body text-label-sm text-on-success-container">
+                    {docLabel} uploaded successfully (100%)
+                  </p>
+                  <p className="font-body text-[11px] text-on-success-container/80 truncate">
+                    {fileName} · {formatFileSize(fileSizeBytes)}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {!isUploading && uploadError && (
+              <div
+                role="alert"
+                className="rounded-sm bg-light-error-container border border-light-error/40 px-gutter-sm py-gutter-sm flex items-start justify-between gap-gutter-sm"
+              >
+                <div className="flex items-start gap-gutter-xs min-w-0">
+                  <span className="material-symbols-outlined text-title-md text-light-error shrink-0" aria-hidden="true">
+                    error
+                  </span>
+                  <p className="font-body text-label-sm text-light-on-error-container">
+                    {uploadError}
+                  </p>
+                </div>
+                <label className="shrink-0 cursor-pointer font-body text-label-sm font-semibold text-light-error underline whitespace-nowrap">
+                  <span>Retry</span>
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png"
+                    onChange={handleFileInputChange}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            )}
+
             {/* Detected / Manual Page Count Row */}
             <div className="pt-gutter-sm border-t border-light-outline-variant flex items-center justify-between gap-gutter-md">
               <div className="flex items-center gap-gutter-xs">
                 <span
-                  className={`material-symbols-outlined text-title-md ${fileName ? 'text-success' : 'text-light-on-surface-variant'}`}
+                  className={`material-symbols-outlined text-title-md ${fileId ? 'text-success' : 'text-light-on-surface-variant'}`}
                   aria-hidden="true"
                 >
-                  {fileName ? 'check_circle' : 'description'}
+                  {fileId ? 'check_circle' : 'description'}
                 </span>
                 <span className="font-body text-body-md text-light-on-surface">
                   {fileName ? 'Detected Pages' : 'Page Count'}
@@ -855,16 +965,43 @@ export function CustomerOrderView({
           </div>
         </div>
 
+        {isUploading && (
+          <div className="flex flex-col gap-1" role="status" aria-live="polite">
+            <div className="flex items-center justify-between gap-gutter-xs font-body text-label-sm text-on-info-container">
+              <span>
+                {uploadProgress >= 100
+                  ? `Saving ${docLabel}...`
+                  : `Uploading ${docLabel}...`}
+              </span>
+              <span className="font-mono text-mono-sm tabular-nums">{uploadProgress}%</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-light-surface-container overflow-hidden">
+              <div
+                className="h-full bg-info transition-all duration-150"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => void handleSubmitOrder()}
-          disabled={isInvalidQrLink || isSubmitting}
+          disabled={isInvalidQrLink || isSubmitting || isUploading}
           className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-lg transition-colors duration-100 hover:bg-light-primary-container disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-light-primary"
         >
           <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-            confirmation_number
+            {isUploading ? 'cloud_upload' : 'confirmation_number'}
           </span>
-          <span>{isSubmitting ? 'Placing Order...' : 'Generate Order Token'}</span>
+          <span>
+            {isUploading
+              ? uploadProgress >= 100
+                ? `Saving ${docLabel}...`
+                : `Uploading ${docLabel}... ${uploadProgress}%`
+              : isSubmitting
+                ? 'Placing Order...'
+                : 'Generate Order Token'}
+          </span>
         </button>
       </footer>
     </div>
