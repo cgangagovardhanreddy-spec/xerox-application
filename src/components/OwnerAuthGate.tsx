@@ -10,10 +10,16 @@ import type { OwnerAccount } from '../types';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface OwnerAuthGateProps {
+  initialMode?: 'login' | 'setup';
   onAuthenticated: (token: string, owner: OwnerAccount) => void;
+  onBackHome: () => void;
 }
 
-export function OwnerAuthGate({ onAuthenticated }: OwnerAuthGateProps) {
+export function OwnerAuthGate({
+  initialMode,
+  onAuthenticated,
+  onBackHome,
+}: OwnerAuthGateProps) {
   const [checking, setChecking] = useState(true);
   const [hasOwner, setHasOwner] = useState<boolean>(true);
 
@@ -151,6 +157,17 @@ export function OwnerAuthGate({ onAuthenticated }: OwnerAuthGateProps) {
             </p>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={onBackHome}
+          className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high transition-colors duration-100 whitespace-nowrap"
+        >
+          <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
+            arrow_back
+          </span>
+          <span>Home</span>
+        </button>
       </header>
 
       <main className="flex-1 flex items-center justify-center px-gutter-md py-gutter-xl">
@@ -174,6 +191,15 @@ export function OwnerAuthGate({ onAuthenticated }: OwnerAuthGateProps) {
 
           {!checking && (
             <form onSubmit={handleSubmit} noValidate className="p-gutter-lg flex flex-col gap-gutter-md">
+              {initialMode === 'setup' && hasOwner && (
+                <p
+                  role="status"
+                  className="bg-info-container border border-info/30 rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-on-info-container"
+                >
+                  An owner account is already configured for this shop. Please log in below.
+                </p>
+              )}
+
               <div className="flex flex-col gap-gutter-sm">
                 <GoogleSignInButton
                   label="Continue with Google"

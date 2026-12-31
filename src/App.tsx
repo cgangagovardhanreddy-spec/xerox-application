@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { CustomerOrderView } from './components/CustomerOrderView';
+import { LandingPageView } from './components/LandingPageView';
 import { OwnerAuthGate } from './components/OwnerAuthGate';
 import { StaffDashboardView } from './components/StaffDashboardView';
 import {
@@ -29,19 +30,31 @@ import type {
   ShopSettings,
 } from './types';
 
-type ActiveView = 'customer' | 'owner';
+type ActiveView = 'landing' | 'customer' | 'owner';
+type AuthMode = 'login' | 'setup' | undefined;
 
-function readInitialRoute(): { view: ActiveView; shopCode: string | null } {
+function readInitialRoute(): {
+  view: ActiveView;
+  shopCode: string | null;
+  authMode: AuthMode;
+} {
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(window.location.search);
   const rawShopCode = params.get('shop');
   const shopCode = rawShopCode ? rawShopCode.trim() : null;
+  const modeParam = params.get('mode');
+  const authMode: AuthMode =
+    modeParam === 'login' || modeParam === 'setup' ? modeParam : undefined;
 
   // Customer order page ONLY opens via the shop QR link (/?shop=<code>).
-  // Visiting "/" or "/owner" directly always shows the Owner Login / Dashboard.
   if (shopCode) {
-    return { view: 'customer', shopCode };
+    return { view: 'customer', shopCode, authMode: undefined };
   }
-  return { view: 'owner', shopCode: null };
+  if (pathname === '/owner' || params.get('view') === 'owner') {
+    return { view: 'owner', shopCode: null, authMode };
+  }
+  // Default landing/hero page when opening the website link directly.
+  return { view: 'landing', shopCode: null, authMode: undefined };
 }
 
 export default function App() {
@@ -57,6 +70,7 @@ export default function App() {
   const [placedOrders, setPlacedOrders] = useState<PrintOrder[]>([]);
 
   const [activeView, setActiveView] = useState<ActiveView>(initialRoute.view);
+  const [authMode, setAuthMode] = useState<AuthMode>(initialRoute.authMode);
   const [scannedShopCode, setScannedShopCode] = useState<string | null>(
     initialRoute.shopCode
   );
@@ -133,26 +147,37 @@ export default function App() {
     const handlePopState = () => {
       const route = readInitialRoute();
       setActiveView(route.view);
+      setAuthMode(route.authMode);
       setScannedShopCode(route.shopCode);
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  const navigateTo = useCallback((view: ActiveView, shopCode?: string | null) => {
-    const url = new URL(window.location.origin);
-    if (view === 'customer' && shopCode) {
-      url.pathname = '/';
-      url.searchParams.set('shop', shopCode);
-    } else {
-      url.pathname = '/owner';
-    }
-    const nextView: ActiveView = view === 'customer' && shopCode ? 'customer' : 'owner';
-    window.history.pushState({}, '', url.toString());
-    setActiveView(nextView);
-    setScannedShopCode(nextView === 'customer' ? (shopCode ?? null) : null);
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  }, []);
+  const navigateTo = useCallback(
+    (view: ActiveView, shopCode?: string | null, mode?: AuthMode) => {
+      const url = new URL(window.location.origin);
+      let nextView: ActiveView = view;
+      if (view === 'customer' && shopCode) {
+        url.pathname = '/';
+        url.searchParams.set('shop', shopCode);
+      } else if (view === 'owner') {
+        url.pathname = '/owner';
+        if (mode) {
+          url.searchParams.set('mode', mode);
+        }
+      } else {
+        url.pathname = '/';
+        nextView = 'landing';
+      }
+      window.history.pushState({}, '', url.toString());
+      setActiveView(nextView);
+      setAuthMode(nextView === 'owner' ? mode : undefined);
+      setScannedShopCode(nextView === 'customer' ? (shopCode ?? null) : null);
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    },
+    []
+  );
 
   const handleOwnerAuthenticated = useCallback((token: string, owner: OwnerAccount) => {
     setOwnerToken(token);
@@ -247,6 +272,15 @@ export default function App() {
     [ownerToken]
   );
 
+  if (activeView === 'landing') {
+    return (
+      <LandingPageView
+        onLogin={() => navigateTo('owner', null, 'login')}
+        onCreateAccount={() => navigateTo('owner', null, 'setup')}
+      />
+    );
+  }
+
   if (activeView === 'owner') {
     return ownerToken && currentOwner ? (
       <StaffDashboardView
@@ -264,7 +298,11 @@ export default function App() {
         onOwnerLogout={handleOwnerLogout}
       />
     ) : (
-      <OwnerAuthGate onAuthenticated={handleOwnerAuthenticated} />
+      <OwnerAuthGate
+        initialMode={authMode}
+        onAuthenticated={handleOwnerAuthenticated}
+        onBackHome={() => navigateTo('landing')}
+      />
     );
   }
 
