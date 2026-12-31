@@ -203,4 +203,31 @@ CREATE TRIGGER trg_quickcopy_rate_card_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION quickcopy.set_updated_at();
 
+-- -----------------------------------------------------------------------------
+-- 9. Host Admin Account & Sessions (single platform host account, id = 1)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quickcopy.host_account (
+  id            SMALLINT     PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  username      VARCHAR(80)  NOT NULL,
+  password_hash TEXT         NOT NULL,
+  updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+
+  CONSTRAINT chk_host_username_nonempty CHECK (btrim(username) <> '')
+);
+
+CREATE TABLE IF NOT EXISTS quickcopy.host_sessions (
+  token_hash  TEXT         PRIMARY KEY,
+  expires_at  TIMESTAMPTZ  NOT NULL,
+  created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_quickcopy_host_sessions_expires
+  ON quickcopy.host_sessions (expires_at);
+
+DROP TRIGGER IF EXISTS trg_quickcopy_host_account_updated_at ON quickcopy.host_account;
+CREATE TRIGGER trg_quickcopy_host_account_updated_at
+  BEFORE UPDATE ON quickcopy.host_account
+  FOR EACH ROW
+  EXECUTE FUNCTION quickcopy.set_updated_at();
+
 COMMIT;

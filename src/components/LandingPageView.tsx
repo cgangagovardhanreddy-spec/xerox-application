@@ -1,6 +1,7 @@
 interface LandingPageViewProps {
   onLogin: () => void;
   onCreateAccount: () => void;
+  onOpenHost: () => void;
 }
 
 const FEATURES = [
@@ -69,6 +70,7 @@ const STEPS = [
 export function LandingPageView({
   onLogin,
   onCreateAccount,
+  onOpenHost,
 }: LandingPageViewProps) {
   return (
     <div className="min-h-screen flex flex-col bg-light-surface text-light-on-surface">
@@ -354,7 +356,14 @@ export function LandingPageView({
       <footer className="bg-light-surface-container-lowest border-t border-light-outline-variant py-gutter-md">
         <div className="max-w-6xl mx-auto px-gutter-md sm:px-gutter-lg flex flex-wrap items-center justify-between gap-gutter-sm">
           <span className="font-body text-body-md text-light-on-surface-variant">
-            QuickCopy Express · Print &amp; Binding Queue System
+            QuickCopy Express · Print &amp; Binding Queue System · Created by{' '}
+            <button
+              type="button"
+              onClick={onOpenHost}
+              className="cursor-default hover:cursor-pointer font-body text-body-md text-light-on-surface-variant hover:text-light-primary hover:underline transition-colors duration-100"
+            >
+              Cole
+            </button>
           </span>
           <div className="flex items-center gap-gutter-md font-body text-label-sm">
             <button

@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { CustomerOrderView } from './components/CustomerOrderView';
+import { HostPortalView } from './components/HostPortalView';
 import { LandingPageView } from './components/LandingPageView';
 import { OwnerAuthGate } from './components/OwnerAuthGate';
 import { StaffDashboardView, type OwnerTab } from './components/StaffDashboardView';
@@ -33,7 +34,7 @@ import type {
   ShopSettings,
 } from './types';
 
-type ActiveView = 'landing' | 'customer' | 'owner';
+type ActiveView = 'landing' | 'customer' | 'owner' | 'host';
 type AuthMode = 'login' | 'setup' | undefined;
 
 function readOwnerTabFromPath(pathname: string): OwnerTab {
@@ -67,6 +68,9 @@ function readInitialRoute(): {
   // Customer order page ONLY opens via the shop QR link (/?shop=<code>).
   if (shopCode) {
     return { view: 'customer', ownerTab: 'queue', shopCode, authMode: undefined };
+  }
+  if (pathname === '/host') {
+    return { view: 'host', ownerTab: 'queue', shopCode: null, authMode: undefined };
   }
   if (pathname === '/owner' || pathname.startsWith('/owner/') || params.get('view') === 'owner') {
     return {
@@ -193,6 +197,8 @@ export default function App() {
       if (view === 'customer' && shopCode) {
         url.pathname = '/';
         url.searchParams.set('shop', shopCode);
+      } else if (view === 'host') {
+        url.pathname = '/host';
       } else if (view === 'owner') {
         url.pathname = ownerTabToPath(nextTab);
         if (mode) {
@@ -326,11 +332,16 @@ export default function App() {
     return { deletedOrders: res.deletedOrders, deletedFiles: res.deletedFiles };
   }, [ownerToken, syncOwnerOrders]);
 
+  if (activeView === 'host') {
+    return <HostPortalView onBackHome={() => navigateTo('landing')} />;
+  }
+
   if (activeView === 'landing') {
     return (
       <LandingPageView
         onLogin={() => navigateTo('owner', null, 'login')}
         onCreateAccount={() => navigateTo('owner', null, 'setup')}
+        onOpenHost={() => navigateTo('host')}
       />
     );
   }

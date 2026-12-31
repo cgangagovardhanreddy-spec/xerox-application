@@ -9,6 +9,9 @@ import {
   checkAndRunWeeklyReset,
   filesDb,
   getEarningsSummary,
+  getHostOverview,
+  hostDb,
+  hostSessionsDb,
   initDatabase,
   ordersDb,
   ownersDb,
@@ -141,6 +144,24 @@ function requireOwner(req: Request, res: Response, next: NextFunction): void {
     .catch(next);
 }
 
+function requireHost(req: Request, res: Response, next: NextFunction): void {
+  const token = getBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Host sign-in required.' });
+    return;
+  }
+  void hostSessionsDb
+    .verify(token)
+    .then((valid) => {
+      if (!valid) {
+        res.status(401).json({ error: 'Host sign-in required.' });
+        return;
+      }
+      next();
+    })
+    .catch(next);
+}
+
 function rateLimitAuth(req: Request, res: Response, next: NextFunction): void {
   const key = req.ip || 'unknown';
   const now = Date.now();
@@ -225,6 +246,11 @@ async function runMaintenanceJobs(): Promise<void> {
 
 async function startServer(): Promise<void> {
   await initDatabase();
+  // Seed initial host account once (only if quickcopy.host_account is empty).
+  // After first creation or password change, the database row is the sole source of truth.
+  const initialHostUser = (process.env.HOST_INITIAL_USERNAME || 'Cole').trim();
+  const initialHostPass = process.env.HOST_INITIAL_PASSWORD || 'Cole@123';
+  await hostDb.ensureInitial(initialHostUser, hashPassword(initialHostPass));
   await runMaintenanceJobs();
 
   // Check every 30s for paid orders past 5-minute file retention and weekly rollovers
@@ -460,6 +486,97 @@ async function startServer(): Promise<void> {
         await sessionsDb.deleteByToken(token);
       }
       res.json({ ok: true });
+    })
+  );
+
+  // -------------------------------------------------------------------------
+  // Host Admin Routes (Protected, PostgreSQL-backed credentials)
+  // -------------------------------------------------------------------------
+  app.post(
+    '/api/host/login',
+    rateLimitAuth,
+    wrapAsync(async (req, res) => {
+      const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (!username || !password) {
+        res.status(400).json({ error: 'Please enter host username and password.' });
+        return;
+      }
+
+      const host = await hostDb.get();
+      if (
+        !host ||
+        host.username.toLowerCase() !== username.toLowerCase() ||
+        !verifyPassword(password, host.passwordHash)
+      ) {
+        res.status(401).json({ error: 'Invalid host username or password.' });
+        return;
+      }
+
+      const token = await hostSessionsDb.create(SESSION_TTL_MS);
+      res.json({
+        token,
+        host: { username: host.username, updatedAt: host.updatedAt },
+      });
+    })
+  );
+
+  app.post(
+    '/api/host/logout',
+    wrapAsync(async (req, res) => {
+      const token = getBearerToken(req);
+      if (token) {
+        await hostSessionsDb.deleteByToken(token);
+      }
+      res.json({ ok: true });
+    })
+  );
+
+  app.get(
+    '/api/host/overview',
+    requireHost,
+    wrapAsync(async (_req, res) => {
+      const overview = await getHostOverview();
+      res.json(overview);
+    })
+  );
+
+  app.put(
+    '/api/host/credentials',
+    requireHost,
+    rateLimitAuth,
+    wrapAsync(async (req, res) => {
+      const currentPassword =
+        typeof req.body?.currentPassword === 'string' ? req.body.currentPassword : '';
+      const newUsername =
+        typeof req.body?.newUsername === 'string' ? req.body.newUsername.trim() : '';
+      const newPassword =
+        typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+      const host = await hostDb.get();
+      if (!host || !verifyPassword(currentPassword, host.passwordHash)) {
+        res.status(401).json({ error: 'Current host password is incorrect.' });
+        return;
+      }
+      if (newUsername.length < 2 || newUsername.length > 80) {
+        res.status(400).json({ error: 'New username must be between 2 and 80 characters.' });
+        return;
+      }
+      if (newPassword.length < 6 || newPassword.length > 128) {
+        res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return;
+      }
+
+      const updated = await hostDb.updateCredentials(newUsername, hashPassword(newPassword));
+      // Revoke all old host sessions and issue a fresh token
+      await hostSessionsDb.deleteAll();
+      const token = await hostSessionsDb.create(SESSION_TTL_MS);
+
+      res.json({
+        token,
+        host: { username: updated.username, updatedAt: updated.updatedAt },
+      });
     })
   );
 

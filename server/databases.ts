@@ -151,6 +151,39 @@ function ensureDir(dir: string): void {
   }
 }
 
+export interface StoredHost {
+  username: string;
+  passwordHash: string;
+  updatedAt: string;
+}
+
+export interface HostOwnerOverview {
+  ownerId: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  shopName: string;
+  shopAddress: string;
+  joinedAt: string;
+  totalOrders: number;
+  activeOrders: number;
+  completedOrders: number;
+  dbUsageBytes: number;
+  fileUsageBytes: number;
+  totalUsageMb: number;
+}
+
+export interface HostOverviewPayload {
+  host: { username: string; updatedAt: string };
+  databaseTotalBytes: number;
+  databaseTotalMb: number;
+  filesTotalBytes: number;
+  filesTotalMb: number;
+  totalOwners: number;
+  totalOrders: number;
+  owners: HostOwnerOverview[];
+}
+
 export async function initDatabase(): Promise<void> {
   if (!process.env.DATABASE_URL?.trim()) {
     throw new Error(
@@ -165,8 +198,9 @@ export async function initDatabase(): Promise<void> {
   );
   const sql = fs.readFileSync(migrationPath, 'utf8');
   await pool.query(sql);
-  // Purge expired owner sessions on startup
+  // Purge expired owner and host sessions on startup
   await pool.query('DELETE FROM quickcopy.owner_sessions WHERE expires_at <= NOW()');
+  await pool.query('DELETE FROM quickcopy.host_sessions WHERE expires_at <= NOW()');
 }
 
 export async function closeDatabase(): Promise<void> {
@@ -956,12 +990,178 @@ export async function getEarningsSummary(): Promise<EarningsSummary> {
     weekEnd,
     todayOrders: todayStats.ordersCount,
     todayPaidOrders: todayStats.paidCount,
-    todayRevenue: todayStats.revenue,
+    todayRevenue: statsNumber(todayStats.revenue),
     weekOrders,
     weekPaidOrders,
-    weekRevenue,
+    weekRevenue: statsNumber(weekRevenue),
     dailyBreakdown,
     lastWeeklyResetKey,
+  };
+}
+
+function statsNumber(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+// ---------------------------------------------------------------------------
+// 7. Host Admin Repository (quickcopy.host_account + quickcopy.host_sessions)
+// ---------------------------------------------------------------------------
+export const hostDb = {
+  async ensureInitial(defaultUsername: string, defaultPasswordHash: string): Promise<void> {
+    await pool.query(
+      `INSERT INTO quickcopy.host_account (id, username, password_hash)
+       VALUES (1, $1, $2)
+       ON CONFLICT (id) DO NOTHING`,
+      [defaultUsername, defaultPasswordHash]
+    );
+  },
+
+  async get(): Promise<StoredHost | null> {
+    const res = await pool.query('SELECT * FROM quickcopy.host_account WHERE id = 1 LIMIT 1');
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      username: String(row.username),
+      passwordHash: String(row.password_hash),
+      updatedAt: new Date(row.updated_at as string | Date).toISOString(),
+    };
+  },
+
+  async updateCredentials(username: string, passwordHash: string): Promise<StoredHost> {
+    const res = await pool.query(
+      `UPDATE quickcopy.host_account
+          SET username = $1,
+              password_hash = $2
+        WHERE id = 1
+        RETURNING *`,
+      [username, passwordHash]
+    );
+    const row = res.rows[0];
+    return {
+      username: String(row.username),
+      passwordHash: String(row.password_hash),
+      updatedAt: new Date(row.updated_at as string | Date).toISOString(),
+    };
+  },
+};
+
+export const hostSessionsDb = {
+  async create(ttlMs: number): Promise<string> {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashSessionToken(rawToken);
+    const expiresAt = new Date(Date.now() + ttlMs);
+    await pool.query(
+      'INSERT INTO quickcopy.host_sessions (token_hash, expires_at) VALUES ($1, $2)',
+      [tokenHash, expiresAt]
+    );
+    return rawToken;
+  },
+
+  async verify(rawToken: string): Promise<boolean> {
+    const tokenHash = hashSessionToken(rawToken);
+    const res = await pool.query(
+      `SELECT 1 FROM quickcopy.host_sessions
+        WHERE token_hash = $1 AND expires_at > NOW()
+        LIMIT 1`,
+      [tokenHash]
+    );
+    return Boolean(res.rows[0]);
+  },
+
+  async deleteByToken(rawToken: string): Promise<void> {
+    const tokenHash = hashSessionToken(rawToken);
+    await pool.query('DELETE FROM quickcopy.host_sessions WHERE token_hash = $1', [tokenHash]);
+  },
+
+  async deleteAll(): Promise<void> {
+    await pool.query('DELETE FROM quickcopy.host_sessions');
+  },
+};
+
+export async function getHostOverview(): Promise<HostOverviewPayload> {
+  const [host, dbSizeRes, shopRes, ownersRes, orderStatsRes, filesRes] = await Promise.all([
+    hostDb.get(),
+    pool.query('SELECT pg_database_size(current_database())::BIGINT AS db_bytes'),
+    pool.query(
+      `SELECT shop_name, shop_address,
+              pg_column_size(shop_settings.*)::BIGINT AS row_bytes
+         FROM quickcopy.shop_settings
+        WHERE id = 1`
+    ),
+    pool.query(
+      `SELECT id, name, email, phone, created_at,
+              pg_column_size(owners.*)::BIGINT AS row_bytes
+         FROM quickcopy.owners
+        ORDER BY created_at DESC`
+    ),
+    pool.query(
+      `SELECT COUNT(*)::INTEGER AS total_orders,
+              COUNT(*) FILTER (WHERE status <> 'completed')::INTEGER AS active_orders,
+              COUNT(*) FILTER (WHERE status = 'completed')::INTEGER AS completed_orders,
+              COALESCE(SUM(pg_column_size(orders.*)), 0)::BIGINT AS orders_row_bytes
+         FROM quickcopy.orders`
+    ),
+    pool.query(
+      `SELECT COALESCE(SUM(size_bytes), 0)::BIGINT AS file_bytes,
+              COALESCE(SUM(pg_column_size(uploaded_files.*)), 0)::BIGINT AS file_meta_bytes
+         FROM quickcopy.uploaded_files`
+    ),
+  ]);
+
+  const databaseTotalBytes = Number(dbSizeRes.rows[0]?.db_bytes ?? 0);
+  const filesTotalBytes = Number(filesRes.rows[0]?.file_bytes ?? 0);
+  const filesMetaBytes = Number(filesRes.rows[0]?.file_meta_bytes ?? 0);
+  const shopRow = shopRes.rows[0];
+  const shopName = String(shopRow?.shop_name ?? 'QuickCopy Express');
+  const shopAddress = String(shopRow?.shop_address ?? '');
+  const shopRowBytes = Number(shopRow?.row_bytes ?? 0);
+
+  const statsRow = orderStatsRes.rows[0];
+  const totalOrders = Number(statsRow?.total_orders ?? 0);
+  const activeOrders = Number(statsRow?.active_orders ?? 0);
+  const completedOrders = Number(statsRow?.completed_orders ?? 0);
+  const ordersRowBytes = Number(statsRow?.orders_row_bytes ?? 0);
+
+  const ownersCount = ownersRes.rows.length;
+  const toMb = (bytes: number) => Math.round((bytes / (1024 * 1024)) * 1000) / 1000;
+
+  // Attribute real PostgreSQL row bytes + real stored file bytes to each shop/owner
+  // (current schema shares shop_settings/orders across owners; split cleanly if multiple exist)
+  const shareDivisor = Math.max(1, ownersCount);
+  const owners: HostOwnerOverview[] = ownersRes.rows.map((row) => {
+    const ownerRowBytes = Number(row.row_bytes ?? 0);
+    const dbUsageBytes =
+      ownerRowBytes + Math.round((shopRowBytes + ordersRowBytes + filesMetaBytes) / shareDivisor);
+    const fileUsageBytes = Math.round(filesTotalBytes / shareDivisor);
+    return {
+      ownerId: String(row.id),
+      ownerName: String(row.name),
+      ownerEmail: String(row.email),
+      ownerPhone: String(row.phone ?? ''),
+      shopName,
+      shopAddress,
+      joinedAt: new Date(row.created_at as string | Date).toISOString(),
+      totalOrders,
+      activeOrders,
+      completedOrders,
+      dbUsageBytes,
+      fileUsageBytes,
+      totalUsageMb: toMb(dbUsageBytes + fileUsageBytes),
+    };
+  });
+
+  return {
+    host: {
+      username: host?.username ?? 'Cole',
+      updatedAt: host?.updatedAt ?? new Date().toISOString(),
+    },
+    databaseTotalBytes,
+    databaseTotalMb: toMb(databaseTotalBytes),
+    filesTotalBytes,
+    filesTotalMb: toMb(filesTotalBytes),
+    totalOwners: ownersCount,
+    totalOrders,
+    owners,
   };
 }
 

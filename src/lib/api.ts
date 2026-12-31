@@ -1,6 +1,8 @@
 import type {
   BindingType,
   EarningsSummary,
+  HostAccount,
+  HostOverviewPayload,
   OwnerAccount,
   PaperSize,
   PrintColor,
@@ -247,6 +249,60 @@ export async function logoutOwnerAccount(ownerToken: string): Promise<void> {
     method: 'POST',
     headers: ownerHeaders(ownerToken),
   }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Host Admin Portal Endpoints
+// ---------------------------------------------------------------------------
+export async function loginHostAccount(payload: {
+  username: string;
+  password: string;
+}): Promise<{ token: string; host: HostAccount }> {
+  const response = await fetch('/api/host/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Invalid host username or password.'));
+  }
+  return (await response.json()) as { token: string; host: HostAccount };
+}
+
+export async function logoutHostAccount(hostToken: string): Promise<void> {
+  await fetch('/api/host/logout', {
+    method: 'POST',
+    headers: ownerHeaders(hostToken),
+  }).catch(() => {});
+}
+
+export async function fetchHostOverview(hostToken: string): Promise<HostOverviewPayload> {
+  const response = await fetch('/api/host/overview', {
+    headers: ownerHeaders(hostToken),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not load host dashboard.'));
+  }
+  return (await response.json()) as HostOverviewPayload;
+}
+
+export async function updateHostCredentials(
+  hostToken: string,
+  payload: {
+    currentPassword: string;
+    newUsername: string;
+    newPassword: string;
+  }
+): Promise<{ token: string; host: HostAccount }> {
+  const response = await fetch('/api/host/credentials', {
+    method: 'PUT',
+    headers: ownerHeaders(hostToken, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not update host credentials.'));
+  }
+  return (await response.json()) as { token: string; host: HostAccount };
 }
 
 export async function fetchOwnerOrders(ownerToken: string): Promise<PrintOrder[]> {

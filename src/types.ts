@@ -70,6 +70,38 @@ export interface EarningsSummary {
   lastWeeklyResetKey: string;
 }
 
+export interface HostAccount {
+  username: string;
+  updatedAt: string;
+}
+
+export interface HostOwnerOverview {
+  ownerId: string;
+  ownerName: string;
+  ownerEmail: string;
+  ownerPhone: string;
+  shopName: string;
+  shopAddress: string;
+  joinedAt: string;
+  totalOrders: number;
+  activeOrders: number;
+  completedOrders: number;
+  dbUsageBytes: number;
+  fileUsageBytes: number;
+  totalUsageMb: number;
+}
+
+export interface HostOverviewPayload {
+  host: HostAccount;
+  databaseTotalBytes: number;
+  databaseTotalMb: number;
+  filesTotalBytes: number;
+  filesTotalMb: number;
+  totalOwners: number;
+  totalOrders: number;
+  owners: HostOwnerOverview[];
+}
+
 export interface ShopSettings {
   shopName: string;
   shopAddress: string;
