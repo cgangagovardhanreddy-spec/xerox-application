@@ -14,6 +14,7 @@ export interface StoredOwner {
   id: string;
   name: string;
   email: string;
+  phone: string;
   passwordHash: string;
   createdAt: string;
 }
@@ -158,6 +159,7 @@ function mapOwnerRow(row: Record<string, unknown>): StoredOwner {
     id: String(row.id),
     name: String(row.name),
     email: String(row.email),
+    phone: String(row.phone ?? ''),
     passwordHash: String(row.password_hash ?? ''),
     createdAt: new Date(row.created_at as string | Date).toISOString(),
   };
@@ -262,12 +264,27 @@ export const ownersDb = {
 
   async insert(owner: StoredOwner): Promise<StoredOwner> {
     const res = await pool.query(
-      `INSERT INTO quickcopy.owners (id, name, email, password_hash, created_at)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO quickcopy.owners (id, name, email, phone, password_hash, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [owner.id, owner.name, owner.email, owner.passwordHash, owner.createdAt]
+      [owner.id, owner.name, owner.email, owner.phone, owner.passwordHash, owner.createdAt]
     );
     return mapOwnerRow(res.rows[0]);
+  },
+
+  async updateProfile(
+    id: string,
+    profile: { name: string; phone: string }
+  ): Promise<StoredOwner | null> {
+    const res = await pool.query(
+      `UPDATE quickcopy.owners
+          SET name = $2,
+              phone = $3
+        WHERE id = $1
+        RETURNING *`,
+      [id, profile.name, profile.phone]
+    );
+    return res.rows[0] ? mapOwnerRow(res.rows[0]) : null;
   },
 };
 
@@ -353,6 +370,14 @@ export const shopDb = {
         rateCard.binding.tape,
         rateCard.binding.spiral,
       ]
+    );
+    return this.get();
+  },
+
+  async setShopName(shopName: string): Promise<ShopDatabaseState> {
+    await pool.query(
+      'UPDATE quickcopy.shop_settings SET shop_name = $1 WHERE id = 1',
+      [shopName]
     );
     return this.get();
   },

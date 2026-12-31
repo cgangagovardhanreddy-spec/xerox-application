@@ -18,6 +18,7 @@ import {
   regenerateQrApi,
   saveRateCardApi,
   toggleCounterApi,
+  updateOwnerProfileApi,
 } from './lib/api';
 import { signOutGoogle } from './lib/googleAuth';
 import { createInitialState } from './lib/store';
@@ -31,15 +32,16 @@ import type {
 type ActiveView = 'customer' | 'owner';
 
 function readInitialRoute(): { view: ActiveView; shopCode: string | null } {
-  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(window.location.search);
-  const shopCode = params.get('shop');
-  const viewParam = params.get('view');
+  const rawShopCode = params.get('shop');
+  const shopCode = rawShopCode ? rawShopCode.trim() : null;
 
-  if (pathname === '/owner' || viewParam === 'owner') {
-    return { view: 'owner', shopCode: null };
+  // Customer order page ONLY opens via the shop QR link (/?shop=<code>).
+  // Visiting "/" or "/owner" directly always shows the Owner Login / Dashboard.
+  if (shopCode) {
+    return { view: 'customer', shopCode };
   }
-  return { view: 'customer', shopCode };
+  return { view: 'owner', shopCode: null };
 }
 
 export default function App() {
@@ -139,17 +141,16 @@ export default function App() {
 
   const navigateTo = useCallback((view: ActiveView, shopCode?: string | null) => {
     const url = new URL(window.location.origin);
-    if (view === 'owner') {
-      url.pathname = '/owner';
-    } else {
+    if (view === 'customer' && shopCode) {
       url.pathname = '/';
-      if (shopCode) {
-        url.searchParams.set('shop', shopCode);
-      }
+      url.searchParams.set('shop', shopCode);
+    } else {
+      url.pathname = '/owner';
     }
+    const nextView: ActiveView = view === 'customer' && shopCode ? 'customer' : 'owner';
     window.history.pushState({}, '', url.toString());
-    setActiveView(view);
-    setScannedShopCode(view === 'customer' ? (shopCode ?? null) : null);
+    setActiveView(nextView);
+    setScannedShopCode(nextView === 'customer' ? (shopCode ?? null) : null);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
 
@@ -235,6 +236,17 @@ export default function App() {
     setRateCard(payload.rateCard);
   }, [ownerToken]);
 
+  const handleSaveProfile = useCallback(
+    async (profile: { shopName: string; ownerName: string; ownerPhone: string }) => {
+      if (!ownerToken) return;
+      const payload = await updateOwnerProfileApi(ownerToken, profile);
+      setCurrentOwner(payload.owner);
+      setShop(payload.shop);
+      setRateCard(payload.rateCard);
+    },
+    [ownerToken]
+  );
+
   if (activeView === 'owner') {
     return ownerToken && currentOwner ? (
       <StaffDashboardView
@@ -245,16 +257,14 @@ export default function App() {
         shop={shop}
         onAdvanceOrder={(id) => void handleAdvanceOrder(id)}
         onSaveRateCard={(rc) => void handleSaveRateCard(rc)}
+        onSaveProfile={handleSaveProfile}
         onToggleCounterOpen={() => void handleToggleCounterOpen()}
         onRegenerateQr={() => void handleRegenerateQr()}
-        onOpenCustomerOrder={(code) => navigateTo('customer', code ?? null)}
+        onOpenCustomerOrder={(code) => navigateTo('customer', code ?? shop.qrCode)}
         onOwnerLogout={handleOwnerLogout}
       />
     ) : (
-      <OwnerAuthGate
-        onAuthenticated={handleOwnerAuthenticated}
-        onBackToCustomer={() => navigateTo('customer')}
-      />
+      <OwnerAuthGate onAuthenticated={handleOwnerAuthenticated} />
     );
   }
 
@@ -266,7 +276,6 @@ export default function App() {
       shop={shop}
       scannedShopCode={scannedShopCode}
       onPlaceOrder={handlePlaceOrder}
-      onOpenOwnerPortal={() => navigateTo('owner')}
     />
   );
 }

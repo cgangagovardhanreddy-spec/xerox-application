@@ -11,17 +11,15 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface OwnerAuthGateProps {
   onAuthenticated: (token: string, owner: OwnerAccount) => void;
-  onBackToCustomer: () => void;
 }
 
-export function OwnerAuthGate({
-  onAuthenticated,
-  onBackToCustomer,
-}: OwnerAuthGateProps) {
+export function OwnerAuthGate({ onAuthenticated }: OwnerAuthGateProps) {
   const [checking, setChecking] = useState(true);
   const [hasOwner, setHasOwner] = useState<boolean>(true);
 
+  const [shopName, setShopName] = useState('');
   const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -69,9 +67,17 @@ export function OwnerAuthGate({
     e.preventDefault();
     setError(null);
 
-    if (!hasOwner) {
+      if (!hasOwner) {
+      if (shopName.trim().length < 2) {
+        setError('Please enter your shop name.');
+        return;
+      }
       if (name.trim().length < 2) {
         setError('Please enter the owner name.');
+        return;
+      }
+      if (phone.trim() && phone.replace(/\D/g, '').length < 7) {
+        setError('Please enter a valid owner phone number.');
         return;
       }
       if (!email.trim() || !email.includes('@')) {
@@ -91,6 +97,8 @@ export function OwnerAuthGate({
       try {
         const res = await setupOwnerAccount({
           name: name.trim(),
+          shopName: shopName.trim(),
+          phone: phone.trim(),
           email: email.trim(),
           password,
         });
@@ -136,24 +144,13 @@ export function OwnerAuthGate({
           </div>
           <div>
             <h1 className="font-headline text-headline-md text-light-on-surface">
-              QuickCopy Express — Owner Dashboard
+              QuickCopy Express — Owner Portal
             </h1>
             <p className="font-body text-body-md text-light-on-surface-variant">
-              Owner Sign-In Required
+              Owner Sign-In Required · Customers order via Shop QR only
             </p>
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={onBackToCustomer}
-          className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high transition-colors duration-100 whitespace-nowrap"
-        >
-          <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
-            arrow_back
-          </span>
-          <span>Customer Order View</span>
-        </button>
       </header>
 
       <main className="flex-1 flex items-center justify-center px-gutter-md py-gutter-xl">
@@ -184,6 +181,14 @@ export function OwnerAuthGate({
                   disabled={submitting}
                   onClick={() => void handleGoogleSignIn()}
                 />
+                {error && (
+                  <p
+                    role="alert"
+                    className="bg-light-error-container border border-light-error rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-light-on-error-container"
+                  >
+                    {error}
+                  </p>
+                )}
                 <div className="flex items-center gap-gutter-sm" aria-hidden="true">
                   <div className="flex-1 h-px bg-light-outline-variant" />
                   <span className="font-body text-label-sm text-light-on-surface-variant">or</span>
@@ -192,19 +197,57 @@ export function OwnerAuthGate({
               </div>
 
               {!hasOwner && (
-                <label className="flex flex-col gap-gutter-xs">
-                  <span className="font-body text-label-lg text-light-on-surface">
-                    Owner Name <span className="text-light-primary">*</span>
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g., Ramesh Kumar"
-                    className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                  />
-                </label>
+                <>
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-body text-label-lg text-light-on-surface">
+                      Shop Name <span className="text-light-primary">*</span>
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={shopName}
+                      onChange={(e) => setShopName(e.target.value)}
+                      placeholder="e.g., Sri Lakshmi Xerox & Binding"
+                      className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-body text-label-lg text-light-on-surface">
+                      Owner Name <span className="text-light-primary">*</span>
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="e.g., Ramesh Kumar"
+                      className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-gutter-xs">
+                    <span className="font-body text-label-lg text-light-on-surface">
+                      Owner Phone Number
+                    </span>
+                    <div className="relative flex items-center">
+                      <span
+                        className="absolute left-gutter-md font-mono text-mono-md text-light-on-surface-variant pointer-events-none"
+                        aria-hidden="true"
+                      >
+                        +91
+                      </span>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder="Enter 10-digit mobile number"
+                        className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                      />
+                    </div>
+                  </label>
+                </>
               )}
 
               <label className="flex flex-col gap-gutter-xs">
@@ -272,15 +315,6 @@ export function OwnerAuthGate({
                     className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                   />
                 </label>
-              )}
-
-              {error && (
-                <p
-                  role="alert"
-                  className="bg-light-error-container border border-light-error rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-light-on-error-container"
-                >
-                  {error}
-                </p>
               )}
 
               <button

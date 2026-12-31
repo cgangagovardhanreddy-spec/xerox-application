@@ -18,9 +18,14 @@ interface StaffDashboardViewProps {
   shop: ShopSettings;
   onAdvanceOrder: (orderId: string) => void;
   onSaveRateCard: (nextRateCard: RateCard) => void;
+  onSaveProfile: (profile: {
+    shopName: string;
+    ownerName: string;
+    ownerPhone: string;
+  }) => Promise<void>;
   onToggleCounterOpen: () => void;
   onRegenerateQr: () => void;
-  onOpenCustomerOrder: (shopCode?: string) => void;
+  onOpenCustomerOrder: (shopCode: string) => void;
   onOwnerLogout: () => void;
 }
 
@@ -34,6 +39,7 @@ export function StaffDashboardView({
   shop,
   onAdvanceOrder,
   onSaveRateCard,
+  onSaveProfile,
   onToggleCounterOpen,
   onRegenerateQr,
   onOpenCustomerOrder,
@@ -42,6 +48,23 @@ export function StaffDashboardView({
   const [statusFilter, setStatusFilter] = useState<FilterOption>('all');
   const [previewOrder, setPreviewOrder] = useState<PrintOrder | null>(null);
   const [ratesSavedMsg, setRatesSavedMsg] = useState(false);
+
+  // Editable shop & owner profile state
+  const [profileShopName, setProfileShopName] = useState(shop.shopName);
+  const [profileOwnerName, setProfileOwnerName] = useState(owner.name);
+  const [profileOwnerPhone, setProfileOwnerPhone] = useState(owner.phone);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSavedMsg, setProfileSavedMsg] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setProfileShopName(shop.shopName);
+  }, [shop.shopName]);
+
+  useEffect(() => {
+    setProfileOwnerName(owner.name);
+    setProfileOwnerPhone(owner.phone);
+  }, [owner.name, owner.phone]);
 
   // Editable rate card form state synced with saved rateCard
   const [formRates, setFormRates] = useState({
@@ -114,6 +137,28 @@ export function StaffDashboardView({
     window.setTimeout(() => setRatesSavedMsg(false), 2600);
   };
 
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileError(null);
+    setProfileSavedMsg(false);
+    setProfileSaving(true);
+    try {
+      await onSaveProfile({
+        shopName: profileShopName.trim(),
+        ownerName: profileOwnerName.trim(),
+        ownerPhone: profileOwnerPhone.trim(),
+      });
+      setProfileSavedMsg(true);
+      window.setTimeout(() => setProfileSavedMsg(false), 2600);
+    } catch (err) {
+      setProfileError(
+        err instanceof Error ? err.message : 'Could not save shop & owner details.'
+      );
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-light-surface">
       {/* Top Counter Header */}
@@ -129,7 +174,15 @@ export function StaffDashboardView({
               {shop.shopName} — Owner Dashboard
             </h1>
             <p className="font-body text-body-md text-light-on-surface-variant truncate">
-              Live Print Queue &amp; Pay-at-Counter Billing
+              Owner: <span className="font-semibold text-light-on-surface">{owner.name}</span>
+              {owner.phone ? (
+                <>
+                  {' · '}
+                  <span className="font-mono text-mono-sm text-light-on-surface tabular-nums">
+                    +91 {owner.phone}
+                  </span>
+                </>
+              ) : null}
             </p>
           </div>
         </div>
@@ -137,13 +190,13 @@ export function StaffDashboardView({
         <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
           <button
             type="button"
-            onClick={() => onOpenCustomerOrder()}
+            onClick={() => onOpenCustomerOrder(shop.qrCode)}
             className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container border border-light-outline-variant font-body text-label-sm text-light-on-surface hover:bg-light-surface-container-high transition-colors duration-100 whitespace-nowrap"
           >
             <span className="material-symbols-outlined text-label-lg" aria-hidden="true">
-              open_in_new
+              qr_code_2
             </span>
-            <span>Customer Order View</span>
+            <span>Open QR Order Link</span>
           </button>
 
           <button
@@ -447,8 +500,95 @@ export function StaffDashboardView({
             </div>
           </section>
 
-          {/* Right Sidebar: Permanent Shop QR Code + Rate Card Settings */}
+          {/* Right Sidebar: Shop Profile + Permanent Shop QR Code + Rate Card Settings */}
           <div className="lg:col-span-4 flex flex-col gap-gutter-lg">
+            {/* Shop & Owner Profile Card */}
+            <aside
+              aria-labelledby="shop-profile-heading"
+              className="bg-light-surface-container-lowest border border-light-outline-variant rounded p-gutter-md flex flex-col gap-gutter-md"
+            >
+              <header className="border-b border-light-outline-variant pb-gutter-sm">
+                <h2 id="shop-profile-heading" className="font-headline text-headline-md text-light-on-surface">
+                  Shop &amp; Owner Details
+                </h2>
+                <p className="font-body text-body-md text-light-on-surface-variant">
+                  Displayed on your dashboard and customer QR page.
+                </p>
+              </header>
+
+              <form onSubmit={(e) => void handleSaveProfile(e)} className="flex flex-col gap-gutter-sm">
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-sm text-light-on-surface-variant">
+                    Shop Name
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={profileShopName}
+                    onChange={(e) => setProfileShopName(e.target.value)}
+                    placeholder="Enter shop name"
+                    className="w-full px-gutter-sm py-gutter-xs min-h-[40px] rounded-sm bg-light-surface-container-low border border-light-outline font-body text-body-md text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-sm text-light-on-surface-variant">
+                    Owner Name
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={profileOwnerName}
+                    onChange={(e) => setProfileOwnerName(e.target.value)}
+                    placeholder="Enter owner name"
+                    className="w-full px-gutter-sm py-gutter-xs min-h-[40px] rounded-sm bg-light-surface-container-low border border-light-outline font-body text-body-md text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-sm text-light-on-surface-variant">
+                    Owner Phone Number
+                  </span>
+                  <div className="relative flex items-center">
+                    <span
+                      className="absolute left-gutter-sm font-mono text-mono-sm text-light-on-surface-variant pointer-events-none"
+                      aria-hidden="true"
+                    >
+                      +91
+                    </span>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      value={profileOwnerPhone}
+                      onChange={(e) => setProfileOwnerPhone(e.target.value)}
+                      placeholder="Enter 10-digit mobile number"
+                      className="w-full pl-10 pr-gutter-sm py-gutter-xs min-h-[40px] rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
+                  </div>
+                </label>
+
+                {profileError && (
+                  <p role="alert" className="font-body text-label-sm text-light-error">
+                    {profileError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={profileSaving}
+                  className="mt-gutter-xs w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm min-h-[42px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-label-lg hover:bg-light-surface-container-low disabled:opacity-50 transition-colors duration-100"
+                >
+                  <span>{profileSaving ? 'Saving...' : 'Save Shop & Owner Details'}</span>
+                </button>
+
+                {profileSavedMsg && (
+                  <p role="status" className="font-body text-label-sm text-success text-center">
+                    Shop &amp; owner details saved.
+                  </p>
+                )}
+              </form>
+            </aside>
+
             <ShopQrCard
               shop={shop}
               onRegenerateQr={onRegenerateQr}

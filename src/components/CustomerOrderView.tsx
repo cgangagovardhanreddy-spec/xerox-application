@@ -25,7 +25,6 @@ interface CustomerOrderViewProps {
   onPlaceOrder: (
     order: Omit<PrintOrder, 'id' | 'token' | 'createdAt' | 'status' | 'printCost' | 'bindingCost' | 'totalCost'>
   ) => Promise<PrintOrder>;
-  onOpenOwnerPortal: () => void;
 }
 
 const BINDING_ORDER: BindingType[] = ['none', 'tape', 'spiral'];
@@ -37,7 +36,6 @@ export function CustomerOrderView({
   shop,
   scannedShopCode,
   onPlaceOrder,
-  onOpenOwnerPortal,
 }: CustomerOrderViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const confirmationRef = useRef<HTMLElement>(null);
@@ -918,22 +916,10 @@ export function CustomerOrderView({
           </section>
         )}
 
-        {/* Subtle separate link to the dedicated Owner Page */}
-        <div className="pt-gutter-md border-t border-light-outline-variant/60 flex items-center justify-between gap-gutter-sm">
-          <span className="font-body text-label-sm text-light-on-surface-variant">
-            No login required to order
-          </span>
-          <a
-            href="/owner"
-            onClick={(e) => {
-              e.preventDefault();
-              onOpenOwnerPortal();
-            }}
-            className="font-body text-label-sm text-light-on-surface-variant hover:text-light-primary transition-colors duration-100 whitespace-nowrap"
-          >
-            Owner Login →
-          </a>
-        </div>
+        {/* Footer note */}
+        <p className="pt-gutter-md border-t border-light-outline-variant/60 font-body text-label-sm text-light-on-surface-variant text-center">
+          No login required to order · Pay at counter on pickup
+        </p>
       </main>
 
       {/* Sticky Bottom Live Price Calculator Bar */}

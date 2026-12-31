@@ -21,12 +21,16 @@ CREATE TABLE IF NOT EXISTS quickcopy.owners (
   id            TEXT          PRIMARY KEY,
   name          VARCHAR(80)   NOT NULL,
   email         VARCHAR(254)  NOT NULL,
+  phone         VARCHAR(32)   NOT NULL DEFAULT '',
   password_hash TEXT          NOT NULL DEFAULT '',
   created_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
 
   CONSTRAINT chk_owners_name_nonempty CHECK (btrim(name) <> ''),
   CONSTRAINT chk_owners_email_nonempty CHECK (btrim(email) <> '')
 );
+
+ALTER TABLE quickcopy.owners
+  ADD COLUMN IF NOT EXISTS phone VARCHAR(32) NOT NULL DEFAULT '';
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_quickcopy_owners_email_lower
   ON quickcopy.owners (LOWER(email));

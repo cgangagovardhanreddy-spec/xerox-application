@@ -30,6 +30,7 @@ interface PublicOwner {
   id: string;
   name: string;
   email: string;
+  phone: string;
   createdAt: string;
 }
 
@@ -57,6 +58,7 @@ function toPublicOwner(owner: StoredOwner): PublicOwner {
     id: owner.id,
     name: owner.name,
     email: owner.email,
+    phone: owner.phone,
     createdAt: owner.createdAt,
   };
 }
@@ -241,11 +243,21 @@ async function startServer(): Promise<void> {
       }
 
       const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const rawShopName = typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
+      const phoneDigits = normalizePhoneDigits(req.body?.phone);
       const email = normalizeEmail(req.body?.email);
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
       if (!rawName || rawName.length < 2 || rawName.length > 80) {
         res.status(400).json({ error: 'Please enter the owner name (2–80 characters).' });
+        return;
+      }
+      if (rawShopName && (rawShopName.length < 2 || rawShopName.length > 120)) {
+        res.status(400).json({ error: 'Shop name must be between 2 and 120 characters.' });
+        return;
+      }
+      if (phoneDigits && phoneDigits.length < 7) {
+        res.status(400).json({ error: 'Please enter a valid owner phone number.' });
         return;
       }
       if (!isValidEmail(email)) {
@@ -261,9 +273,14 @@ async function startServer(): Promise<void> {
         id: `own-${crypto.randomUUID()}`,
         name: rawName,
         email,
+        phone: phoneDigits ? formatIndianPhone(phoneDigits) : '',
         passwordHash: hashPassword(password),
         createdAt: new Date().toISOString(),
       });
+
+      if (rawShopName) {
+        await shopDb.setShopName(rawShopName);
+      }
 
       const token = await sessionsDb.create(owner.id, SESSION_TTL_MS);
       res.status(201).json({ token, owner: toPublicOwner(owner) });
@@ -317,6 +334,7 @@ async function startServer(): Promise<void> {
             id: `own-${crypto.randomUUID()}`,
             name: googleProfile.name,
             email: googleProfile.email,
+            phone: '',
             passwordHash: '',
             createdAt: new Date().toISOString(),
           });
@@ -342,6 +360,55 @@ async function startServer(): Promise<void> {
         return;
       }
       res.json({ owner: toPublicOwner(auth.owner) });
+    })
+  );
+
+  app.put(
+    '/api/owner/profile',
+    requireOwner,
+    wrapAsync(async (req, res) => {
+      const auth = await getAuthenticatedOwner(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
+
+      const ownerName =
+        typeof req.body?.ownerName === 'string' ? req.body.ownerName.trim() : '';
+      const shopName =
+        typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
+      const rawPhone = typeof req.body?.ownerPhone === 'string' ? req.body.ownerPhone.trim() : '';
+      const phoneDigits = normalizePhoneDigits(rawPhone);
+
+      if (ownerName.length < 2 || ownerName.length > 80) {
+        res.status(400).json({ error: 'Owner name must be between 2 and 80 characters.' });
+        return;
+      }
+      if (shopName.length < 2 || shopName.length > 120) {
+        res.status(400).json({ error: 'Shop name must be between 2 and 120 characters.' });
+        return;
+      }
+      if (rawPhone && phoneDigits.length < 7) {
+        res.status(400).json({ error: 'Please enter a valid owner phone number.' });
+        return;
+      }
+
+      const formattedPhone = phoneDigits ? formatIndianPhone(phoneDigits) : '';
+      const [updatedOwner, updatedShopState] = await Promise.all([
+        ownersDb.updateProfile(auth.owner.id, { name: ownerName, phone: formattedPhone }),
+        shopDb.setShopName(shopName),
+      ]);
+
+      if (!updatedOwner) {
+        res.status(404).json({ error: 'Owner account not found.' });
+        return;
+      }
+
+      res.json({
+        owner: toPublicOwner(updatedOwner),
+        shop: updatedShopState.shop,
+        rateCard: updatedShopState.rateCard,
+      });
     })
   );
 

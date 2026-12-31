@@ -171,6 +171,8 @@ export async function fetchOwnerStatus(): Promise<boolean> {
 
 export async function setupOwnerAccount(payload: {
   name: string;
+  shopName?: string;
+  phone?: string;
   email: string;
   password: string;
 }): Promise<OwnerAuthResponse> {
@@ -212,6 +214,25 @@ export async function loginOwnerWithGoogle(
     throw new Error(await readError(response, 'Could not sign in with Google.'));
   }
   return (await response.json()) as OwnerAuthResponse;
+}
+
+export async function updateOwnerProfileApi(
+  ownerToken: string,
+  payload: { shopName: string; ownerName: string; ownerPhone: string }
+): Promise<{ owner: OwnerAccount; shop: ShopSettings; rateCard: RateCard }> {
+  const response = await fetch('/api/owner/profile', {
+    method: 'PUT',
+    headers: ownerHeaders(ownerToken, { 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new Error(await readError(response, 'Could not update shop & owner details.'));
+  }
+  return (await response.json()) as {
+    owner: OwnerAccount;
+    shop: ShopSettings;
+    rateCard: RateCard;
+  };
 }
 
 export async function logoutOwnerAccount(ownerToken: string): Promise<void> {
