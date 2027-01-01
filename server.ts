@@ -3,8 +3,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { PDFDocument } from 'pdf-lib';
 import { createServer as createViteServer } from 'vite';
+import { convertUploadToPdf, countPdfPagesStrict } from './server/convertToPdf';
 import {
   calculateAuthoritativeOrderCost,
   checkAndRunWeeklyReset,
@@ -38,33 +38,6 @@ const MAX_FILES_PER_ORDER = 9;
 
 function getAllowedOwnerEmail(): string {
   return normalizeEmail(process.env.OWNER_EMAIL);
-}
-
-function isPdfFile(fileName: string, mimeType: string): boolean {
-  return (
-    mimeType.toLowerCase() === 'application/pdf' ||
-    fileName.toLowerCase().endsWith('.pdf')
-  );
-}
-
-async function countPdfPagesAuthoritative(buffer: Buffer): Promise<number> {
-  if (buffer.length < 5 || buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
-    throw new Error('Unreadable or invalid PDF file. Please upload a valid PDF.');
-  }
-  try {
-    const doc = await PDFDocument.load(buffer, { ignoreEncryption: false });
-    const count = doc.getPageCount();
-    if (!Number.isFinite(count) || count < 1 || count > 2000) {
-      throw new Error('PDF page count must be between 1 and 2000 pages.');
-    }
-    return count;
-  } catch (err) {
-    const message = err instanceof Error ? err.message : '';
-    if (message.includes('between 1 and 2000')) {
-      throw err;
-    }
-    throw new Error('Unreadable, corrupted, or password-protected PDF file. Please upload a valid, unlocked PDF.');
-  }
 }
 
 interface PublicOwner {
@@ -957,34 +930,27 @@ async function startServer(): Promise<void> {
           return;
         }
 
+        // Every uploaded file (PDF, converted image, or converted DOCX) is stored as a PDF.
+        // Always re-read from disk and count pages authoritatively on the server for pricing.
+        const safePath = filesDb.resolveSafePath(meta);
+        if (!safePath) {
+          res.status(400).json({
+            error: `Uploaded file "${meta.originalName}" is missing on disk. Please upload it again.`,
+          });
+          return;
+        }
         let authoritativePages: number;
-        if (isPdfFile(meta.originalName, meta.mimeType)) {
-          // Never trust browser-supplied page counts for PDFs: always re-read and count on the server.
-          const safePath = filesDb.resolveSafePath(meta);
-          if (!safePath) {
-            res.status(400).json({
-              error: `Uploaded PDF "${meta.originalName}" is missing on disk. Please upload it again.`,
-            });
-            return;
-          }
-          try {
-            const pdfBuffer = fs.readFileSync(safePath);
-            authoritativePages = await countPdfPagesAuthoritative(pdfBuffer);
-          } catch (err) {
-            res.status(400).json({
-              error:
-                err instanceof Error
-                  ? err.message
-                  : `Could not read PDF "${meta.originalName}".`,
-            });
-            return;
-          }
-        } else {
-          if (!Number.isFinite(entry.pages) || entry.pages < 1 || entry.pages > 2000) {
-            res.status(400).json({ error: 'Each file page count must be between 1 and 2000.' });
-            return;
-          }
-          authoritativePages = entry.pages;
+        try {
+          const pdfBuffer = fs.readFileSync(safePath);
+          authoritativePages = await countPdfPagesStrict(pdfBuffer);
+        } catch (err) {
+          res.status(400).json({
+            error:
+              err instanceof Error
+                ? err.message
+                : `Could not read PDF "${meta.originalName}".`,
+          });
+          return;
         }
 
         totalSizeBytes += meta.sizeBytes;
@@ -1104,26 +1070,20 @@ async function startServer(): Promise<void> {
         decodedName = rawName;
       }
 
-      let serverPdfPages: number | undefined;
-      if (isPdfFile(decodedName, rawMime)) {
-        try {
-          serverPdfPages = await countPdfPagesAuthoritative(buffer);
-        } catch (err) {
-          res.status(400).json({
-            error:
-              err instanceof Error
-                ? err.message
-                : 'Unreadable or invalid PDF file. Please upload a valid PDF.',
-          });
-          return;
-        }
-      }
-
       try {
-        const meta = await filesDb.saveFileBuffer({
+        const prepared = await convertUploadToPdf({
           originalName: decodedName,
           mimeType: rawMime.slice(0, 100),
           buffer,
+        });
+        if (prepared.buffer.length > MAX_UPLOAD_BYTES) {
+          res.status(413).json({ error: 'Converted PDF exceeds the 50 MB upload limit.' });
+          return;
+        }
+        const meta = await filesDb.saveFileBuffer({
+          originalName: prepared.originalName,
+          mimeType: prepared.mimeType,
+          buffer: prepared.buffer,
         });
         res.status(201).json({
           file: {
@@ -1131,7 +1091,8 @@ async function startServer(): Promise<void> {
             originalName: meta.originalName,
             mimeType: meta.mimeType,
             sizeBytes: meta.sizeBytes,
-            ...(serverPdfPages !== undefined ? { pages: serverPdfPages } : {}),
+            pages: prepared.pages,
+            converted: prepared.converted,
           },
         });
       } catch (err) {

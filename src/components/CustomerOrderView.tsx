@@ -282,6 +282,9 @@ export function CustomerOrderView({
             ? {
                 ...item,
                 fileId: uploaded.id,
+                fileName: uploaded.originalName,
+                mimeType: uploaded.mimeType,
+                fileSizeBytes: uploaded.sizeBytes,
                 isUploading: false,
                 uploadProgress: 100,
                 uploadError: null,
@@ -289,7 +292,9 @@ export function CustomerOrderView({
                   ? {
                       pages: uploaded.pages,
                       pagesInput: String(uploaded.pages),
-                      sourceLabel: 'Verified from PDF',
+                      sourceLabel: uploaded.converted
+                        ? 'Converted to PDF · Verified'
+                        : 'Verified from PDF',
                     }
                   : {}),
               }
@@ -395,30 +400,6 @@ export function CustomerOrderView({
   const handleRemoveItem = (localId: string) => {
     setUploadItems((prev) => prev.filter((i) => i.localId !== localId));
     setFormError(null);
-  };
-
-  const handleItemPagesChange = (localId: string, raw: string) => {
-    setUploadItems((prev) =>
-      prev.map((item) => {
-        if (item.localId !== localId) return item;
-        const parsed = parseInt(raw, 10);
-        return {
-          ...item,
-          pagesInput: raw,
-          pages: !Number.isNaN(parsed) && parsed >= 1 ? Math.min(2000, parsed) : 1,
-        };
-      })
-    );
-  };
-
-  const handleItemPagesBlur = (localId: string) => {
-    setUploadItems((prev) =>
-      prev.map((item) => {
-        if (item.localId !== localId) return item;
-        const clamped = Math.min(2000, Math.max(1, parseInt(item.pagesInput, 10) || 1));
-        return { ...item, pages: clamped, pagesInput: String(clamped) };
-      })
-    );
   };
 
   const handleSubmitOrder = async () => {
@@ -848,7 +829,7 @@ export function CustomerOrderView({
                       : `${uploadItems.length} file${uploadItems.length === 1 ? '' : 's'} added`}
                   </p>
                   <p className="font-body text-label-sm text-light-on-surface-variant">
-                    PDF, DOCX, JPG, PNG · {formatFileSize(totalSizeBytes)} / 50 MB
+                    PDF, DOCX, JPG, PNG, WEBP (auto-converted to PDF) · {formatFileSize(totalSizeBytes)} / 50 MB
                   </p>
                 </div>
               </div>
@@ -859,7 +840,7 @@ export function CustomerOrderView({
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".pdf,.docx,.doc,.jpg,.jpeg,.png,.webp"
+                    accept=".pdf,.docx,.jpg,.jpeg,.png,.webp"
                     onChange={handleFileInputChange}
                     className="sr-only"
                   />
@@ -929,23 +910,13 @@ export function CustomerOrderView({
                           <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
                             check_circle
                           </span>
-                          Uploaded (100%)
+                          {item.sourceLabel.startsWith('Converted')
+                            ? 'Converted to PDF (100%)'
+                            : 'Uploaded (100%)'}
                         </span>
-                        <div className="flex items-center gap-1">
-                          <label htmlFor={`pages-${item.localId}`} className="font-body text-[11px] text-light-on-surface-variant">
-                            Pages:
-                          </label>
-                          <input
-                            id={`pages-${item.localId}`}
-                            type="number"
-                            min={1}
-                            max={2000}
-                            value={item.pagesInput}
-                            onChange={(e) => handleItemPagesChange(item.localId, e.target.value)}
-                            onBlur={() => handleItemPagesBlur(item.localId)}
-                            className="w-16 px-1.5 py-0.5 rounded-sm bg-white border border-light-outline font-mono text-mono-sm text-right tabular-nums"
-                          />
-                        </div>
+                        <span className="font-mono text-mono-sm font-semibold text-light-on-surface tabular-nums">
+                          {item.pages} {item.pages === 1 ? 'page' : 'pages'}
+                        </span>
                       </div>
                     )}
 

@@ -23,6 +23,7 @@ export interface UploadedFileResponse {
   mimeType: string;
   sizeBytes: number;
   pages?: number;
+  converted?: boolean;
 }
 
 export interface OwnerAuthResponse {
