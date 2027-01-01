@@ -733,6 +733,7 @@ async function startServer(): Promise<void> {
   app.get(
     '/api/shop',
     wrapAsync(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
       const qrParam = typeof req.query.shop === 'string' ? req.query.shop.trim() : '';
       if (qrParam) {
         const shop = await shopDb.findByQrCode(qrParam);
@@ -828,6 +829,7 @@ async function startServer(): Promise<void> {
   app.get(
     '/api/orders/summary',
     wrapAsync(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
       const qrParam = typeof req.query.shop === 'string' ? req.query.shop.trim() : '';
       if (qrParam) {
         const shop = await shopDb.findByQrCode(qrParam);

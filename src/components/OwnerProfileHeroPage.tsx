@@ -11,7 +11,7 @@ interface OwnerProfileHeroPageProps {
     ownerName: string;
     ownerPhone: string;
   }) => Promise<void>;
-  onSaveRateCard: (nextRateCard: RateCard) => void;
+  onSaveRateCard: (nextRateCard: RateCard) => Promise<void>;
   onNavigateTab: (tab: 'queue' | 'qr' | 'earnings') => void;
 }
 
@@ -30,8 +30,12 @@ export function OwnerProfileHeroPage({
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSavedMsg, setProfileSavedMsg] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileDirty, setProfileDirty] = useState(false);
 
+  const [ratesSaving, setRatesSaving] = useState(false);
   const [ratesSavedMsg, setRatesSavedMsg] = useState(false);
+  const [ratesError, setRatesError] = useState<string | null>(null);
+  const [ratesDirty, setRatesDirty] = useState(false);
   const [formRates, setFormRates] = useState({
     bwSingle: String(rateCard.bwSingle),
     bwDouble: String(rateCard.bwDouble),
@@ -42,17 +46,22 @@ export function OwnerProfileHeroPage({
     staple: String(rateCard.binding.staple),
   });
 
+  // Only sync incoming server values when the owner is NOT actively editing the form
+  // (prevents 5-second background polling from resetting typed inputs back to old/default values)
   useEffect(() => {
+    if (profileDirty) return;
     setShopName(shop.shopName);
     setShopAddress(shop.shopAddress);
-  }, [shop.shopName, shop.shopAddress]);
+  }, [shop.shopName, shop.shopAddress, profileDirty]);
 
   useEffect(() => {
+    if (profileDirty) return;
     setOwnerName(owner.name);
     setOwnerPhone(owner.phone);
-  }, [owner.name, owner.phone]);
+  }, [owner.name, owner.phone, profileDirty]);
 
   useEffect(() => {
+    if (ratesDirty) return;
     setFormRates({
       bwSingle: String(rateCard.bwSingle),
       bwDouble: String(rateCard.bwDouble),
@@ -62,7 +71,16 @@ export function OwnerProfileHeroPage({
       spiral: String(rateCard.binding.spiral),
       staple: String(rateCard.binding.staple),
     });
-  }, [rateCard]);
+  }, [
+    rateCard.bwSingle,
+    rateCard.bwDouble,
+    rateCard.colorSingle,
+    rateCard.colorDouble,
+    rateCard.binding.tape,
+    rateCard.binding.spiral,
+    rateCard.binding.staple,
+    ratesDirty,
+  ]);
 
   const handleProfileSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,8 +94,9 @@ export function OwnerProfileHeroPage({
         ownerName: ownerName.trim(),
         ownerPhone: ownerPhone.trim(),
       });
+      setProfileDirty(false);
       setProfileSavedMsg(true);
-      window.setTimeout(() => setProfileSavedMsg(false), 2600);
+      window.setTimeout(() => setProfileSavedMsg(false), 3000);
     } catch (err) {
       setProfileError(
         err instanceof Error ? err.message : 'Could not save shop & owner details.'
@@ -87,13 +106,15 @@ export function OwnerProfileHeroPage({
     }
   };
 
-  const handleRatesSubmit = (e: React.FormEvent) => {
+  const handleRatesSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setRatesError(null);
+    setRatesSavedMsg(false);
     const parseNonNeg = (val: string, fallback: number) => {
       const n = parseFloat(val);
       return Number.isNaN(n) || n < 0 ? fallback : n;
     };
-    onSaveRateCard({
+    const nextRateCard: RateCard = {
       bwSingle: parseNonNeg(formRates.bwSingle, rateCard.bwSingle),
       bwDouble: parseNonNeg(formRates.bwDouble, rateCard.bwDouble),
       colorSingle: parseNonNeg(formRates.colorSingle, rateCard.colorSingle),
@@ -105,9 +126,29 @@ export function OwnerProfileHeroPage({
         tape: parseNonNeg(formRates.tape, rateCard.binding.tape),
         spiral: parseNonNeg(formRates.spiral, rateCard.binding.spiral),
       },
-    });
-    setRatesSavedMsg(true);
-    window.setTimeout(() => setRatesSavedMsg(false), 2600);
+    };
+    setRatesSaving(true);
+    try {
+      await onSaveRateCard(nextRateCard);
+      setRatesDirty(false);
+      setFormRates({
+        bwSingle: String(nextRateCard.bwSingle),
+        bwDouble: String(nextRateCard.bwDouble),
+        colorSingle: String(nextRateCard.colorSingle),
+        colorDouble: String(nextRateCard.colorDouble),
+        tape: String(nextRateCard.binding.tape),
+        spiral: String(nextRateCard.binding.spiral),
+        staple: String(nextRateCard.binding.staple),
+      });
+      setRatesSavedMsg(true);
+      window.setTimeout(() => setRatesSavedMsg(false), 3000);
+    } catch (err) {
+      setRatesError(
+        err instanceof Error ? err.message : 'Could not save rate card. Please try again.'
+      );
+    } finally {
+      setRatesSaving(false);
+    }
   };
 
   return (
@@ -211,7 +252,10 @@ export function OwnerProfileHeroPage({
                 type="text"
                 required
                 value={shopName}
-                onChange={(e) => setShopName(e.target.value)}
+                onChange={(e) => {
+                  setProfileDirty(true);
+                  setShopName(e.target.value);
+                }}
                 placeholder="e.g., Sri Lakshmi Xerox & Binding"
                 className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-low border border-light-outline font-body text-body-lg text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
               />
@@ -224,7 +268,10 @@ export function OwnerProfileHeroPage({
                   type="text"
                   required
                   value={ownerName}
-                  onChange={(e) => setOwnerName(e.target.value)}
+                  onChange={(e) => {
+                    setProfileDirty(true);
+                    setOwnerName(e.target.value);
+                  }}
                   placeholder="Enter owner name"
                   className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-low border border-light-outline font-body text-body-lg text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                 />
@@ -245,7 +292,10 @@ export function OwnerProfileHeroPage({
                     type="tel"
                     inputMode="numeric"
                     value={ownerPhone}
-                    onChange={(e) => setOwnerPhone(e.target.value)}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setOwnerPhone(e.target.value);
+                    }}
                     placeholder="Enter 10-digit mobile number"
                     className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                   />
@@ -258,7 +308,10 @@ export function OwnerProfileHeroPage({
               <textarea
                 rows={3}
                 value={shopAddress}
-                onChange={(e) => setShopAddress(e.target.value)}
+                onChange={(e) => {
+                  setProfileDirty(true);
+                  setShopAddress(e.target.value);
+                }}
                 placeholder="e.g., Shop No. 4, Near Main College Gate, Hyderabad - 500001"
                 className="w-full px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-low border border-light-outline font-body text-body-md text-light-on-surface focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
               />
@@ -300,7 +353,7 @@ export function OwnerProfileHeroPage({
             </p>
           </header>
 
-          <form onSubmit={handleRatesSubmit} className="flex flex-col gap-gutter-sm">
+          <form onSubmit={(e) => void handleRatesSubmit(e)} className="flex flex-col gap-gutter-sm">
             {(
               [
                 { key: 'bwSingle', label: 'B&W Single-Sided (₹/pg)', step: '0.5' },
@@ -319,9 +372,10 @@ export function OwnerProfileHeroPage({
                   min="0"
                   step={field.step}
                   value={formRates[field.key]}
-                  onChange={(e) =>
-                    setFormRates((prev) => ({ ...prev, [field.key]: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    setRatesDirty(true);
+                    setFormRates((prev) => ({ ...prev, [field.key]: e.target.value }));
+                  }}
                   className="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                 />
               </div>
@@ -345,24 +399,32 @@ export function OwnerProfileHeroPage({
                   min="0"
                   step={field.step}
                   value={formRates[field.key]}
-                  onChange={(e) =>
-                    setFormRates((prev) => ({ ...prev, [field.key]: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    setRatesDirty(true);
+                    setFormRates((prev) => ({ ...prev, [field.key]: e.target.value }));
+                  }}
                   className="w-24 px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low border border-light-outline font-mono text-mono-md text-right tabular-nums focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                 />
               </div>
             ))}
 
+            {ratesError && (
+              <p role="alert" className="font-body text-label-sm text-light-error text-center">
+                {ratesError}
+              </p>
+            )}
+
             <button
               type="submit"
-              className="mt-gutter-sm w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-label-lg hover:bg-light-surface-container-low transition-colors duration-100"
+              disabled={ratesSaving}
+              className="mt-gutter-sm w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-label-lg hover:bg-light-surface-container-low disabled:opacity-50 transition-colors duration-100"
             >
-              <span>Save Rate Card</span>
+              <span>{ratesSaving ? 'Saving Rate Card...' : 'Save Rate Card'}</span>
             </button>
 
             {ratesSavedMsg && (
               <p role="status" className="font-body text-label-sm text-success text-center">
-                Rates updated for all new orders.
+                Rates saved! Customers scanning your QR will immediately see these updated prices.
               </p>
             )}
           </form>

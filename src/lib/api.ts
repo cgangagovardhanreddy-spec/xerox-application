@@ -61,6 +61,7 @@ export async function fetchShopState(
 ): Promise<ShopPayload> {
   const query = shopCode ? `?shop=${encodeURIComponent(shopCode)}` : '';
   const response = await fetch(`/api/shop${query}`, {
+    cache: 'no-store',
     headers: ownerToken ? { Authorization: `Bearer ${ownerToken}` } : undefined,
   });
   if (!response.ok) {
@@ -75,6 +76,7 @@ export async function fetchActiveQueueCount(
 ): Promise<number> {
   const query = shopCode ? `?shop=${encodeURIComponent(shopCode)}` : '';
   const response = await fetch(`/api/orders/summary${query}`, {
+    cache: 'no-store',
     headers: ownerToken ? { Authorization: `Bearer ${ownerToken}` } : undefined,
   });
   if (!response.ok) return 0;

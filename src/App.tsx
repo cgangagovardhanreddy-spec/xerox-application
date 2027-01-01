@@ -490,7 +490,7 @@ export default function App() {
         shop={shop}
         onChangeTab={(tab) => navigateTo('owner', null, undefined, tab)}
         onAdvanceOrder={(id) => void handleAdvanceOrder(id)}
-        onSaveRateCard={(rc) => void handleSaveRateCard(rc)}
+        onSaveRateCard={handleSaveRateCard}
         onSaveProfile={handleSaveProfile}
         onResetWeek={handleResetWeek}
         onToggleCounterOpen={() => void handleToggleCounterOpen()}

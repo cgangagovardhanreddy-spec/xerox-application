@@ -31,7 +31,7 @@ interface OwnerDashboardViewProps {
   shop: ShopSettings;
   onChangeTab: (tab: OwnerTab) => void;
   onAdvanceOrder: (orderId: string) => void;
-  onSaveRateCard: (nextRateCard: RateCard) => void;
+  onSaveRateCard: (nextRateCard: RateCard) => Promise<void>;
   onSaveProfile: (profile: {
     shopName: string;
     shopAddress: string;
