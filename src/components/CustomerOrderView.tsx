@@ -285,6 +285,13 @@ export function CustomerOrderView({
                 isUploading: false,
                 uploadProgress: 100,
                 uploadError: null,
+                ...(uploaded.pages !== undefined
+                  ? {
+                      pages: uploaded.pages,
+                      pagesInput: String(uploaded.pages),
+                      sourceLabel: 'Verified from PDF',
+                    }
+                  : {}),
               }
             : item
         )

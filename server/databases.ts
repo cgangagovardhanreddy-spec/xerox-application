@@ -783,6 +783,14 @@ export const filesDb = {
     return res.rows[0] ? mapFileMetaRow(res.rows[0]) : null;
   },
 
+  async findOrderFileLabel(fileId: string): Promise<string | null> {
+    const res = await pool.query(
+      'SELECT file_label FROM quickcopy.order_files WHERE file_id = $1 LIMIT 1',
+      [fileId]
+    );
+    return res.rows[0]?.file_label ? String(res.rows[0].file_label) : null;
+  },
+
   async saveFileBuffer(params: {
     originalName: string;
     mimeType: string;

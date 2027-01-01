@@ -13,6 +13,14 @@ services:
         fromDatabase:
           name: quickcopy-db
           property: connectionString
+      - key: OWNER_EMAIL
+        sync: false
+      - key: HOST_INITIAL_USERNAME
+        sync: false
+      - key: HOST_INITIAL_PASSWORD
+        sync: false
+      - key: FILES_DIR
+        sync: false
 
 databases:
   - name: quickcopy-db

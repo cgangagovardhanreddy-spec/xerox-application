@@ -31,6 +31,10 @@ export function DocumentPreviewModal({
     ? Boolean(selectedFile.fileDeletedAt)
     : Boolean(order?.fileDeletedAt);
   const activeFileLabel = selectedFile?.fileLabel ?? order?.token ?? '';
+  const cleanFileLabel = activeFileLabel.replace(/[^A-Za-z0-9_-]/g, '');
+  const activeDownloadName = cleanFileLabel
+    ? `${cleanFileLabel}_${activeFileName}`
+    : activeFileName;
 
   useEffect(() => {
     setDownloadedNotice(false);
@@ -87,7 +91,7 @@ export function DocumentPreviewModal({
   const handleDownloadOnly = async () => {
     if (!activeFileId || !ownerToken) return;
     try {
-      await downloadProtectedFile(ownerToken, activeFileId, activeFileName);
+      await downloadProtectedFile(ownerToken, activeFileId, activeDownloadName);
       setDownloadedNotice(true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Download failed.');
@@ -97,7 +101,7 @@ export function DocumentPreviewModal({
   const handlePrintAndDownload = async () => {
     if (activeFileId && ownerToken) {
       try {
-        await downloadProtectedFile(ownerToken, activeFileId, activeFileName);
+        await downloadProtectedFile(ownerToken, activeFileId, activeDownloadName);
         setDownloadedNotice(true);
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Download failed.');
