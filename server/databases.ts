@@ -37,13 +37,37 @@ export interface ShopSettings {
   counterOpen: boolean;
 }
 
+export interface StoredShop {
+  id: string;
+  ownerId: string;
+  shop: ShopSettings;
+  rateCard: RateCard;
+  tokenPrefix: string;
+  resetTokenDaily: boolean;
+  shopTimezone: string;
+  lastWeeklyResetKey: string;
+}
+
 export interface ShopDatabaseState {
   shop: ShopSettings;
   rateCard: RateCard;
 }
 
+export interface OrderFileItem {
+  id: string;
+  fileId?: string;
+  fileLabel: string;
+  originalName: string;
+  mimeType?: string;
+  sizeBytes: number;
+  pages: number;
+  sortOrder: number;
+  fileDeletedAt?: string;
+}
+
 export interface PrintOrder {
   id: string;
+  shopId?: string;
   token: string;
   customerName: string;
   customerPhone: string;
@@ -94,23 +118,12 @@ export interface EarningsSummary {
 
 export interface StoredFileMeta {
   id: string;
+  shopId?: string;
   originalName: string;
   storedName: string;
   mimeType: string;
   sizeBytes: number;
   createdAt: string;
-}
-
-export interface OrderFileItem {
-  id: string;
-  fileId?: string;
-  fileLabel: string;
-  originalName: string;
-  mimeType?: string;
-  sizeBytes: number;
-  pages: number;
-  sortOrder: number;
-  fileDeletedAt?: string;
 }
 
 export interface CreateOrderFileInput {
@@ -123,6 +136,7 @@ export interface CreateOrderFileInput {
 
 export interface CreateOrderInput {
   id: string;
+  shopId: string;
   customerName: string;
   customerPhone: string;
   fileId: string;
@@ -142,36 +156,6 @@ export interface CreateOrderInput {
   printCost: number;
   bindingCost: number;
   totalCost: number;
-}
-
-const DATABASE_URL = process.env.DATABASE_URL?.trim();
-if (!DATABASE_URL) {
-  console.warn(
-    'Warning: DATABASE_URL is not set. Set DATABASE_URL in .env to connect to PostgreSQL.'
-  );
-}
-
-const requiresSsl =
-  process.env.DB_SSL === 'true' ||
-  Boolean(DATABASE_URL && (DATABASE_URL.includes('sslmode=require') || DATABASE_URL.includes('.render.com')));
-
-export const pool = new Pool({
-  connectionString: DATABASE_URL,
-  ssl: requiresSsl ? { rejectUnauthorized: false } : undefined,
-  max: 10,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 10_000,
-});
-
-const DATA_DIR = path.resolve(process.cwd(), '.data');
-export const FILES_STORAGE_DIR = process.env.FILES_DIR
-  ? path.resolve(process.env.FILES_DIR)
-  : path.join(DATA_DIR, 'files');
-
-function ensureDir(dir: string): void {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
 }
 
 export interface StoredHost {
@@ -208,6 +192,163 @@ export interface HostOverviewPayload {
   owners: HostOwnerOverview[];
 }
 
+const DATABASE_URL = process.env.DATABASE_URL?.trim();
+if (!DATABASE_URL) {
+  console.warn(
+    'Warning: DATABASE_URL is not set. Set DATABASE_URL in .env to connect to PostgreSQL.'
+  );
+}
+
+const requiresSsl =
+  process.env.DB_SSL === 'true' ||
+  Boolean(
+    DATABASE_URL &&
+      (DATABASE_URL.includes('sslmode=require') || DATABASE_URL.includes('.render.com'))
+  );
+
+export const pool = new Pool({
+  connectionString: DATABASE_URL,
+  ssl: requiresSsl ? { rejectUnauthorized: false } : undefined,
+  max: 10,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 10_000,
+});
+
+const DATA_DIR = path.resolve(process.cwd(), '.data');
+export const FILES_STORAGE_DIR = process.env.FILES_DIR
+  ? path.resolve(process.env.FILES_DIR)
+  : path.join(DATA_DIR, 'files');
+
+function ensureDir(dir: string): void {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+}
+
+function generateUniqueQrCode(): string {
+  return `XRX-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+async function allocateUniqueQrCode(client?: Pool | PoolClient): Promise<string> {
+  const db = client ?? pool;
+  for (let i = 0; i < 10; i += 1) {
+    const code = generateUniqueQrCode();
+    const res = await db.query('SELECT 1 FROM quickcopy.shops WHERE UPPER(qr_code) = UPPER($1)', [
+      code,
+    ]);
+    if (!res.rows[0]) return code;
+  }
+  return `XRX-${crypto.randomBytes(5).toString('hex').toUpperCase()}`;
+}
+
+/**
+ * Automatically backfills any pre-existing single-shop owner, orders, uploaded_files,
+ * and token_counters into quickcopy.shops with zero data loss.
+ */
+async function backfillLegacySingleShop(): Promise<void> {
+  const ownersWithoutShop = await pool.query(
+    `SELECT o.id
+       FROM quickcopy.owners AS o
+      LEFT JOIN quickcopy.shops AS s ON s.owner_id = o.id
+      WHERE s.id IS NULL
+      ORDER BY o.created_at ASC`
+  );
+
+  if (ownersWithoutShop.rows.length > 0) {
+    const [legacyShopRes, legacyRateRes] = await Promise.all([
+      pool.query('SELECT * FROM quickcopy.shop_settings WHERE id = 1'),
+      pool.query('SELECT * FROM quickcopy.rate_card WHERE id = 1'),
+    ]);
+    const legacyShop = legacyShopRes.rows[0];
+    const legacyRate = legacyRateRes.rows[0];
+
+    for (let i = 0; i < ownersWithoutShop.rows.length; i += 1) {
+      const ownerId = String(ownersWithoutShop.rows[i].id);
+      const shopId = `shp-${crypto.randomUUID()}`;
+      let qrCode =
+        i === 0 && legacyShop?.qr_code
+          ? String(legacyShop.qr_code)
+          : await allocateUniqueQrCode();
+
+      // Guard in case the legacy QR code already exists
+      const existsQr = await pool.query(
+        'SELECT 1 FROM quickcopy.shops WHERE UPPER(qr_code) = UPPER($1)',
+        [qrCode]
+      );
+      if (existsQr.rows[0]) {
+        qrCode = await allocateUniqueQrCode();
+      }
+
+      await pool.query(
+        `INSERT INTO quickcopy.shops (
+           id, owner_id, shop_name, shop_address, qr_code, qr_version, counter_open,
+           token_prefix, reset_token_daily, shop_timezone, last_weekly_reset_key,
+           bw_single, bw_double, color_single, color_double,
+           paper_a4, paper_a3, paper_legal,
+           binding_none, binding_staple, binding_tape, binding_spiral
+         )
+         VALUES (
+           $1, $2, $3, $4, $5, $6, $7,
+           $8, $9, $10, $11,
+           $12, $13, $14, $15,
+           $16, $17, $18,
+           $19, $20, $21, $22
+         )
+         ON CONFLICT (owner_id) DO NOTHING`,
+        [
+          shopId,
+          ownerId,
+          i === 0 ? String(legacyShop?.shop_name ?? 'QuickCopy Express') : 'QuickCopy Express',
+          i === 0 ? String(legacyShop?.shop_address ?? '') : '',
+          qrCode,
+          i === 0 ? Number(legacyShop?.qr_version ?? 1) : 1,
+          i === 0 ? Boolean(legacyShop?.counter_open ?? true) : true,
+          String(legacyShop?.token_prefix ?? 'XRX'),
+          Boolean(legacyShop?.reset_token_daily ?? false),
+          String(legacyShop?.shop_timezone ?? 'Asia/Kolkata'),
+          i === 0 ? String(legacyShop?.last_weekly_reset_key ?? '') : '',
+          Number(legacyRate?.bw_single ?? 2),
+          Number(legacyRate?.bw_double ?? 1.5),
+          Number(legacyRate?.color_single ?? 10),
+          Number(legacyRate?.color_double ?? 8),
+          Number(legacyRate?.paper_a4 ?? 1),
+          Number(legacyRate?.paper_a3 ?? 2),
+          Number(legacyRate?.paper_legal ?? 1.2),
+          Number(legacyRate?.binding_none ?? 0),
+          Number(legacyRate?.binding_staple ?? 5),
+          Number(legacyRate?.binding_tape ?? 25),
+          Number(legacyRate?.binding_spiral ?? 40),
+        ]
+      );
+    }
+  }
+
+  // Attach any orphaned legacy orders/files/counters to the earliest shop
+  const firstShopRes = await pool.query(
+    'SELECT id FROM quickcopy.shops ORDER BY created_at ASC LIMIT 1'
+  );
+  const firstShopId = firstShopRes.rows[0]?.id ? String(firstShopRes.rows[0].id) : null;
+  if (!firstShopId) return;
+
+  await pool.query(
+    'UPDATE quickcopy.orders SET shop_id = $1 WHERE shop_id IS NULL',
+    [firstShopId]
+  );
+  await pool.query(
+    'UPDATE quickcopy.uploaded_files SET shop_id = $1 WHERE shop_id IS NULL',
+    [firstShopId]
+  );
+
+  // Copy legacy token_counters into shop_token_counters if missing
+  await pool.query(
+    `INSERT INTO quickcopy.shop_token_counters (shop_id, counter_date, last_value, updated_at)
+     SELECT $1, counter_date, last_value, updated_at
+       FROM quickcopy.token_counters
+     ON CONFLICT (shop_id, counter_date) DO NOTHING`,
+    [firstShopId]
+  );
+}
+
 export async function initDatabase(): Promise<void> {
   if (!process.env.DATABASE_URL?.trim()) {
     throw new Error(
@@ -222,7 +363,7 @@ export async function initDatabase(): Promise<void> {
   );
   const sql = fs.readFileSync(migrationPath, 'utf8');
   await pool.query(sql);
-  // Purge expired owner and host sessions on startup
+  await backfillLegacySingleShop();
   await pool.query('DELETE FROM quickcopy.owner_sessions WHERE expires_at <= NOW()');
   await pool.query('DELETE FROM quickcopy.host_sessions WHERE expires_at <= NOW()');
 }
@@ -247,9 +388,45 @@ function mapOwnerRow(row: Record<string, unknown>): StoredOwner {
   };
 }
 
+function mapStoredShopRow(row: Record<string, unknown>): StoredShop {
+  return {
+    id: String(row.id),
+    ownerId: String(row.owner_id),
+    shop: {
+      shopName: String(row.shop_name),
+      shopAddress: String(row.shop_address ?? ''),
+      qrCode: String(row.qr_code),
+      qrVersion: Number(row.qr_version),
+      counterOpen: Boolean(row.counter_open),
+    },
+    rateCard: {
+      bwSingle: Number(row.bw_single),
+      bwDouble: Number(row.bw_double),
+      colorSingle: Number(row.color_single),
+      colorDouble: Number(row.color_double),
+      paperMultipliers: {
+        A4: Number(row.paper_a4),
+        A3: Number(row.paper_a3),
+        Legal: Number(row.paper_legal),
+      },
+      binding: {
+        none: Number(row.binding_none),
+        staple: Number(row.binding_staple),
+        tape: Number(row.binding_tape),
+        spiral: Number(row.binding_spiral),
+      },
+    },
+    tokenPrefix: String(row.token_prefix || 'XRX'),
+    resetTokenDaily: Boolean(row.reset_token_daily),
+    shopTimezone: String(row.shop_timezone || 'Asia/Kolkata'),
+    lastWeeklyResetKey: String(row.last_weekly_reset_key || ''),
+  };
+}
+
 function mapOrderRow(row: Record<string, unknown>): PrintOrder {
   return {
     id: String(row.id),
+    shopId: row.shop_id ? String(row.shop_id) : undefined,
     token: String(row.token),
     customerName: String(row.customer_name),
     customerPhone: String(row.customer_phone),
@@ -285,44 +462,31 @@ function mapOrderRow(row: Record<string, unknown>): PrintOrder {
   };
 }
 
+function mapOrderFileRow(row: Record<string, unknown>): OrderFileItem {
+  return {
+    id: String(row.id),
+    fileId: row.file_id ? String(row.file_id) : undefined,
+    fileLabel: String(row.file_label),
+    originalName: String(row.original_name),
+    mimeType: row.mime_type ? String(row.mime_type) : undefined,
+    sizeBytes: Number(row.size_bytes),
+    pages: Number(row.pages),
+    sortOrder: Number(row.sort_order),
+    fileDeletedAt: row.file_deleted_at
+      ? new Date(row.file_deleted_at as string | Date).toISOString()
+      : undefined,
+  };
+}
+
 function mapFileMetaRow(row: Record<string, unknown>): StoredFileMeta {
   return {
     id: String(row.id),
+    shopId: row.shop_id ? String(row.shop_id) : undefined,
     originalName: String(row.original_name),
     storedName: String(row.stored_name),
     mimeType: String(row.mime_type),
     sizeBytes: Number(row.size_bytes),
     createdAt: new Date(row.created_at as string | Date).toISOString(),
-  };
-}
-
-function mapShopRow(row: Record<string, unknown>): ShopSettings {
-  return {
-    shopName: String(row.shop_name),
-    shopAddress: String(row.shop_address ?? ''),
-    qrCode: String(row.qr_code),
-    qrVersion: Number(row.qr_version),
-    counterOpen: Boolean(row.counter_open),
-  };
-}
-
-function mapRateCardRow(row: Record<string, unknown>): RateCard {
-  return {
-    bwSingle: Number(row.bw_single),
-    bwDouble: Number(row.bw_double),
-    colorSingle: Number(row.color_single),
-    colorDouble: Number(row.color_double),
-    paperMultipliers: {
-      A4: Number(row.paper_a4),
-      A3: Number(row.paper_a3),
-      Legal: Number(row.paper_legal),
-    },
-    binding: {
-      none: Number(row.binding_none),
-      staple: Number(row.binding_staple),
-      tape: Number(row.binding_tape),
-      spiral: Number(row.binding_spiral),
-    },
   };
 }
 
@@ -348,22 +512,61 @@ export const ownersDb = {
     return res.rows[0] ? mapOwnerRow(res.rows[0]) : null;
   },
 
-  async insert(owner: Omit<StoredOwner, 'isPaused'> & { isPaused?: boolean }): Promise<StoredOwner> {
+  async createWithShop(params: {
+    owner: Omit<StoredOwner, 'isPaused'>;
+    shopName: string;
+    shopAddress: string;
+  }): Promise<{ owner: StoredOwner; shop: StoredShop }> {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const ownerRes = await client.query(
+        `INSERT INTO quickcopy.owners (id, name, email, phone, is_paused, password_hash, created_at)
+         VALUES ($1, $2, $3, $4, FALSE, $5, $6)
+         RETURNING *`,
+        [
+          params.owner.id,
+          params.owner.name,
+          params.owner.email,
+          params.owner.phone,
+          params.owner.passwordHash,
+          params.owner.createdAt,
+        ]
+      );
+      const qrCode = await allocateUniqueQrCode(client);
+      const shopId = `shp-${crypto.randomUUID()}`;
+      const shopRes = await client.query(
+        `INSERT INTO quickcopy.shops (id, owner_id, shop_name, shop_address, qr_code)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING *`,
+        [shopId, params.owner.id, params.shopName, params.shopAddress, qrCode]
+      );
+      await client.query('COMMIT');
+      return {
+        owner: mapOwnerRow(ownerRes.rows[0]),
+        shop: mapStoredShopRow(shopRes.rows[0]),
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  },
+
+  async updateProfile(
+    id: string,
+    profile: { name: string; phone: string }
+  ): Promise<StoredOwner | null> {
     const res = await pool.query(
-      `INSERT INTO quickcopy.owners (id, name, email, phone, is_paused, password_hash, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING *`,
-      [
-        owner.id,
-        owner.name,
-        owner.email,
-        owner.phone,
-        Boolean(owner.isPaused),
-        owner.passwordHash,
-        owner.createdAt,
-      ]
+      `UPDATE quickcopy.owners
+          SET name = $2,
+              phone = $3
+        WHERE id = $1
+        RETURNING *`,
+      [id, profile.name, profile.phone]
     );
-    return mapOwnerRow(res.rows[0]);
+    return res.rows[0] ? mapOwnerRow(res.rows[0]) : null;
   },
 
   async setPaused(id: string, paused: boolean): Promise<StoredOwner | null> {
@@ -381,24 +584,40 @@ export const ownersDb = {
   },
 
   async deleteById(id: string): Promise<boolean> {
-    // owner_sessions rows cascade-delete via FK ON DELETE CASCADE
-    const res = await pool.query('DELETE FROM quickcopy.owners WHERE id = $1', [id]);
-    return (res.rowCount ?? 0) > 0;
-  },
+    const storedNames: string[] = [];
+    const client = await pool.connect();
+    let deleted = false;
+    try {
+      await client.query('BEGIN');
+      const shopRes = await client.query(
+        'SELECT id FROM quickcopy.shops WHERE owner_id = $1',
+        [id]
+      );
+      const shopId = shopRes.rows[0]?.id ? String(shopRes.rows[0].id) : null;
+      if (shopId) {
+        const filesRes = await client.query(
+          'SELECT stored_name FROM quickcopy.uploaded_files WHERE shop_id = $1',
+          [shopId]
+        );
+        for (const row of filesRes.rows) {
+          if (row.stored_name) storedNames.push(String(row.stored_name));
+        }
+      }
+      // Cascades owner_sessions -> shops -> orders -> order_files -> uploaded_files -> shop_token_counters
+      const res = await client.query('DELETE FROM quickcopy.owners WHERE id = $1', [id]);
+      deleted = (res.rowCount ?? 0) > 0;
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
 
-  async updateProfile(
-    id: string,
-    profile: { name: string; phone: string }
-  ): Promise<StoredOwner | null> {
-    const res = await pool.query(
-      `UPDATE quickcopy.owners
-          SET name = $2,
-              phone = $3
-        WHERE id = $1
-        RETURNING *`,
-      [id, profile.name, profile.phone]
-    );
-    return res.rows[0] ? mapOwnerRow(res.rows[0]) : null;
+    for (const storedName of storedNames) {
+      filesDb.deleteStoredBinary(storedName);
+    }
+    return deleted;
   },
 };
 
@@ -440,39 +659,61 @@ export const sessionsDb = {
 };
 
 // ---------------------------------------------------------------------------
-// 3. Shop & Rate Card Repository (quickcopy.shop_settings + quickcopy.rate_card)
+// 3. Multi-Shop Repository (quickcopy.shops)
 // ---------------------------------------------------------------------------
 export const shopDb = {
-  async get(): Promise<ShopDatabaseState> {
-    const [shopRes, rateRes] = await Promise.all([
-      pool.query('SELECT * FROM quickcopy.shop_settings WHERE id = 1'),
-      pool.query('SELECT * FROM quickcopy.rate_card WHERE id = 1'),
-    ]);
-    if (!shopRes.rows[0] || !rateRes.rows[0]) {
-      throw new Error('Shop configuration rows missing. Run database migration.');
-    }
-    return {
-      shop: mapShopRow(shopRes.rows[0]),
-      rateCard: mapRateCardRow(rateRes.rows[0]),
-    };
+  async findByOwnerId(ownerId: string): Promise<StoredShop | null> {
+    const res = await pool.query(
+      'SELECT * FROM quickcopy.shops WHERE owner_id = $1 LIMIT 1',
+      [ownerId]
+    );
+    return res.rows[0] ? mapStoredShopRow(res.rows[0]) : null;
   },
 
-  async saveRateCard(rateCard: RateCard): Promise<ShopDatabaseState> {
-    await pool.query(
-      `UPDATE quickcopy.rate_card
-          SET bw_single = $1,
-              bw_double = $2,
-              color_single = $3,
-              color_double = $4,
-              paper_a4 = $5,
-              paper_a3 = $6,
-              paper_legal = $7,
-              binding_none = $8,
-              binding_staple = $9,
-              binding_tape = $10,
-              binding_spiral = $11
-        WHERE id = 1`,
+  async findByQrCode(qrCode: string): Promise<StoredShop | null> {
+    const res = await pool.query(
+      'SELECT * FROM quickcopy.shops WHERE UPPER(qr_code) = UPPER($1) LIMIT 1',
+      [qrCode]
+    );
+    return res.rows[0] ? mapStoredShopRow(res.rows[0]) : null;
+  },
+
+  async findById(shopId: string): Promise<StoredShop | null> {
+    const res = await pool.query('SELECT * FROM quickcopy.shops WHERE id = $1 LIMIT 1', [shopId]);
+    return res.rows[0] ? mapStoredShopRow(res.rows[0]) : null;
+  },
+
+  async ensureShopForOwner(ownerId: string): Promise<StoredShop> {
+    const existing = await this.findByOwnerId(ownerId);
+    if (existing) return existing;
+    const qrCode = await allocateUniqueQrCode();
+    const res = await pool.query(
+      `INSERT INTO quickcopy.shops (id, owner_id, shop_name, shop_address, qr_code)
+       VALUES ($1, $2, 'QuickCopy Express', '', $3)
+       RETURNING *`,
+      [`shp-${crypto.randomUUID()}`, ownerId, qrCode]
+    );
+    return mapStoredShopRow(res.rows[0]);
+  },
+
+  async saveRateCard(shopId: string, rateCard: RateCard): Promise<ShopDatabaseState> {
+    const res = await pool.query(
+      `UPDATE quickcopy.shops
+          SET bw_single = $2,
+              bw_double = $3,
+              color_single = $4,
+              color_double = $5,
+              paper_a4 = $6,
+              paper_a3 = $7,
+              paper_legal = $8,
+              binding_none = $9,
+              binding_staple = $10,
+              binding_tape = $11,
+              binding_spiral = $12
+        WHERE id = $1
+        RETURNING *`,
       [
+        shopId,
         rateCard.bwSingle,
         rateCard.bwDouble,
         rateCard.colorSingle,
@@ -486,58 +727,70 @@ export const shopDb = {
         rateCard.binding.spiral,
       ]
     );
-    return this.get();
+    const mapped = mapStoredShopRow(res.rows[0]);
+    return { shop: mapped.shop, rateCard: mapped.rateCard };
   },
 
-  async setShopDetails(details: {
-    shopName: string;
-    shopAddress?: string;
-  }): Promise<ShopDatabaseState> {
-    if (details.shopAddress !== undefined) {
-      await pool.query(
-        'UPDATE quickcopy.shop_settings SET shop_name = $1, shop_address = $2 WHERE id = 1',
-        [details.shopName, details.shopAddress]
-      );
-    } else {
-      await pool.query(
-        'UPDATE quickcopy.shop_settings SET shop_name = $1 WHERE id = 1',
-        [details.shopName]
-      );
-    }
-    return this.get();
+  async setShopDetails(
+    shopId: string,
+    details: { shopName: string; shopAddress?: string }
+  ): Promise<ShopDatabaseState> {
+    const res =
+      details.shopAddress !== undefined
+        ? await pool.query(
+            `UPDATE quickcopy.shops
+                SET shop_name = $2,
+                    shop_address = $3
+              WHERE id = $1
+              RETURNING *`,
+            [shopId, details.shopName, details.shopAddress]
+          )
+        : await pool.query(
+            'UPDATE quickcopy.shops SET shop_name = $2 WHERE id = $1 RETURNING *',
+            [shopId, details.shopName]
+          );
+    const mapped = mapStoredShopRow(res.rows[0]);
+    return { shop: mapped.shop, rateCard: mapped.rateCard };
   },
 
-  async setCounterOpen(counterOpen: boolean): Promise<ShopDatabaseState> {
-    await pool.query(
-      'UPDATE quickcopy.shop_settings SET counter_open = $1 WHERE id = 1',
-      [counterOpen]
+  async setCounterOpen(shopId: string, counterOpen: boolean): Promise<ShopDatabaseState> {
+    const res = await pool.query(
+      'UPDATE quickcopy.shops SET counter_open = $2 WHERE id = $1 RETURNING *',
+      [shopId, counterOpen]
     );
-    return this.get();
+    const mapped = mapStoredShopRow(res.rows[0]);
+    return { shop: mapped.shop, rateCard: mapped.rateCard };
   },
 
-  async regenerateQr(): Promise<ShopDatabaseState> {
-    await pool.query(
-      `UPDATE quickcopy.shop_settings
+  async regenerateQr(shopId: string): Promise<ShopDatabaseState> {
+    const nextCode = await allocateUniqueQrCode();
+    const res = await pool.query(
+      `UPDATE quickcopy.shops
           SET qr_version = qr_version + 1,
-              qr_code = 'XRX-' || (100 + (qr_version + 1) * 7)::TEXT
-        WHERE id = 1`
+              qr_code = $2
+        WHERE id = $1
+        RETURNING *`,
+      [shopId, nextCode]
     );
-    return this.get();
+    const mapped = mapStoredShopRow(res.rows[0]);
+    return { shop: mapped.shop, rateCard: mapped.rateCard };
   },
 };
 
 // ---------------------------------------------------------------------------
-// 4. Orders Repository (quickcopy.orders + quickcopy.token_counters)
+// 4. Orders Repository (strictly scoped by shop_id)
 // ---------------------------------------------------------------------------
 async function allocateTokenInTx(
-  client: PoolClient
+  client: PoolClient,
+  shopId: string
 ): Promise<{ token: string; businessDate: string }> {
   const cfgRes = await client.query(
     `SELECT token_prefix,
             reset_token_daily,
             (NOW() AT TIME ZONE shop_timezone)::DATE::TEXT AS business_date
-       FROM quickcopy.shop_settings
-      WHERE id = 1`
+       FROM quickcopy.shops
+      WHERE id = $1`,
+    [shopId]
   );
   const cfg = cfgRes.rows[0];
   const prefix = String(cfg?.token_prefix || 'XRX');
@@ -546,35 +799,19 @@ async function allocateTokenInTx(
   const counterKey = resetDaily ? businessDate : '1970-01-01';
 
   const counterRes = await client.query(
-    `INSERT INTO quickcopy.token_counters (counter_date, last_value, updated_at)
-     VALUES ($1::DATE, 1, NOW())
-     ON CONFLICT (counter_date)
+    `INSERT INTO quickcopy.shop_token_counters (shop_id, counter_date, last_value, updated_at)
+     VALUES ($1, $2::DATE, 1, NOW())
+     ON CONFLICT (shop_id, counter_date)
      DO UPDATE SET
-       last_value = quickcopy.token_counters.last_value + 1,
+       last_value = quickcopy.shop_token_counters.last_value + 1,
        updated_at = NOW()
      RETURNING last_value`,
-    [counterKey]
+    [shopId, counterKey]
   );
 
   const seq = Number(counterRes.rows[0].last_value);
   const token = `#${prefix}-${String(seq).padStart(3, '0')}`;
   return { token, businessDate };
-}
-
-function mapOrderFileRow(row: Record<string, unknown>): OrderFileItem {
-  return {
-    id: String(row.id),
-    fileId: row.file_id ? String(row.file_id) : undefined,
-    fileLabel: String(row.file_label),
-    originalName: String(row.original_name),
-    mimeType: row.mime_type ? String(row.mime_type) : undefined,
-    sizeBytes: Number(row.size_bytes),
-    pages: Number(row.pages),
-    sortOrder: Number(row.sort_order),
-    fileDeletedAt: row.file_deleted_at
-      ? new Date(row.file_deleted_at as string | Date).toISOString()
-      : undefined,
-  };
 }
 
 async function attachOrderFiles(orders: PrintOrder[]): Promise<PrintOrder[]> {
@@ -621,10 +858,11 @@ async function attachOrderFiles(orders: PrintOrder[]): Promise<PrintOrder[]> {
 }
 
 export const ordersDb = {
-  async getAll(): Promise<PrintOrder[]> {
+  async getAllByShop(shopId: string): Promise<PrintOrder[]> {
     const res = await pool.query(
       `SELECT *
          FROM quickcopy.orders
+        WHERE shop_id = $1
         ORDER BY
           CASE status
             WHEN 'printing' THEN 0
@@ -633,32 +871,42 @@ export const ordersDb = {
             ELSE 2
           END,
           CASE WHEN status IN ('pending', 'printing') THEN needed_by ELSE NULL END ASC NULLS LAST,
-          created_at DESC`
+          created_at DESC`,
+      [shopId]
     );
     return attachOrderFiles(res.rows.map(mapOrderRow));
   },
 
-  async countActive(): Promise<number> {
+  async countActiveByShop(shopId: string): Promise<number> {
     const res = await pool.query(
       `SELECT COUNT(*)::INTEGER AS count
          FROM quickcopy.orders
-        WHERE status <> 'completed'`
+        WHERE shop_id = $1
+          AND status <> 'completed'`,
+      [shopId]
     );
     return Number(res.rows[0]?.count ?? 0);
   },
 
-  async findByToken(token: string): Promise<PrintOrder | null> {
+  async findByTokenAndShop(token: string, shopId: string): Promise<PrintOrder | null> {
     const res = await pool.query(
-      'SELECT * FROM quickcopy.orders WHERE UPPER(token) = UPPER($1) ORDER BY created_at DESC LIMIT 1',
-      [token]
+      `SELECT * FROM quickcopy.orders
+        WHERE shop_id = $2
+          AND UPPER(token) = UPPER($1)
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [token, shopId]
     );
     if (!res.rows[0]) return null;
     const [order] = await attachOrderFiles([mapOrderRow(res.rows[0])]);
     return order;
   },
 
-  async findById(id: string): Promise<PrintOrder | null> {
-    const res = await pool.query('SELECT * FROM quickcopy.orders WHERE id = $1 LIMIT 1', [id]);
+  async findByIdAndShop(id: string, shopId: string): Promise<PrintOrder | null> {
+    const res = await pool.query(
+      'SELECT * FROM quickcopy.orders WHERE id = $1 AND shop_id = $2 LIMIT 1',
+      [id, shopId]
+    );
     if (!res.rows[0]) return null;
     const [order] = await attachOrderFiles([mapOrderRow(res.rows[0])]);
     return order;
@@ -668,26 +916,41 @@ export const ordersDb = {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const { token, businessDate } = await allocateTokenInTx(client);
+      const { token, businessDate } = await allocateTokenInTx(client, input.shopId);
+
+      // Claim uploaded files under this shop_id (prevents cross-shop file hijacking)
+      const fileIds = input.files.map((f) => f.fileId);
+      const claimRes = await client.query(
+        `UPDATE quickcopy.uploaded_files
+            SET shop_id = $1
+          WHERE id = ANY($2::TEXT[])
+            AND (shop_id IS NULL OR shop_id = $1)
+          RETURNING id`,
+        [input.shopId, fileIds]
+      );
+      if (claimRes.rowCount !== fileIds.length) {
+        throw new Error('One or more uploaded documents belong to another shop or are unavailable.');
+      }
 
       const res = await client.query(
         `INSERT INTO quickcopy.orders (
-           id, token, business_date, customer_name, customer_phone,
+           id, shop_id, token, business_date, customer_name, customer_phone,
            file_id, file_name, file_size_bytes, file_source_label, mime_type,
            pages, color, sides, paper_size, binding, copies,
            instructions, needed_by, print_cost, binding_cost, total_cost,
            status
          )
          VALUES (
-           $1, $2, $3::DATE, $4, $5,
-           $6, $7, $8, $9, $10,
-           $11, $12, $13, $14, $15, $16,
-           $17, $18, $19, $20, $21,
+           $1, $2, $3, $4::DATE, $5, $6,
+           $7, $8, $9, $10, $11,
+           $12, $13, $14, $15, $16, $17,
+           $18, $19, $20, $21, $22,
            'pending'
          )
          RETURNING *`,
         [
           input.id,
+          input.shopId,
           token,
           businessDate,
           input.customerName,
@@ -714,7 +977,7 @@ export const ordersDb = {
       const insertedFiles: OrderFileItem[] = [];
       for (let idx = 0; idx < input.files.length; idx += 1) {
         const f = input.files[idx];
-        const letter = String.fromCharCode(65 + idx); // A..I
+        const letter = String.fromCharCode(65 + idx);
         const fileLabel = `${token}${letter}`;
         const ofRes = await client.query(
           `INSERT INTO quickcopy.order_files (
@@ -748,15 +1011,20 @@ export const ordersDb = {
     }
   },
 
-  async advanceStatus(id: string, nextStatus: OrderStatus): Promise<PrintOrder | null> {
+  async advanceStatus(
+    id: string,
+    shopId: string,
+    nextStatus: OrderStatus
+  ): Promise<PrintOrder | null> {
     const paidAt = nextStatus === 'completed' ? new Date().toISOString() : null;
     const res = await pool.query(
       `UPDATE quickcopy.orders
-          SET status = $2,
-              paid_at = COALESCE($3::TIMESTAMPTZ, paid_at)
+          SET status = $3,
+              paid_at = COALESCE($4::TIMESTAMPTZ, paid_at)
         WHERE id = $1
+          AND shop_id = $2
         RETURNING *`,
-      [id, nextStatus, paidAt]
+      [id, shopId, nextStatus, paidAt]
     );
     if (!res.rows[0]) return null;
     const [order] = await attachOrderFiles([mapOrderRow(res.rows[0])]);
@@ -765,7 +1033,7 @@ export const ordersDb = {
 };
 
 // ---------------------------------------------------------------------------
-// 5. Uploaded Files Repository (quickcopy.uploaded_files + .data/files/*)
+// 5. Uploaded Files Repository (quickcopy.uploaded_files + disk)
 // ---------------------------------------------------------------------------
 const ALLOWED_EXTENSIONS = new Set(['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.webp']);
 
@@ -792,6 +1060,7 @@ export const filesDb = {
   },
 
   async saveFileBuffer(params: {
+    shopId?: string | null;
     originalName: string;
     mimeType: string;
     buffer: Buffer;
@@ -801,7 +1070,7 @@ export const filesDb = {
     const rawExt = path.extname(cleanName).toLowerCase();
     const safeExt = ALLOWED_EXTENSIONS.has(rawExt) ? rawExt : '';
     if (!safeExt) {
-      throw new Error('Only PDF, DOC, DOCX, JPG, PNG, and WEBP files are allowed.');
+      throw new Error('Only PDF, DOCX, JPG, PNG, and WEBP files are allowed.');
     }
 
     const id = `file-${crypto.randomUUID()}`;
@@ -814,10 +1083,10 @@ export const filesDb = {
     fs.writeFileSync(resolvedPath, params.buffer, { mode: 0o600 });
     try {
       const res = await pool.query(
-        `INSERT INTO quickcopy.uploaded_files (id, original_name, stored_name, mime_type, size_bytes)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO quickcopy.uploaded_files (id, shop_id, original_name, stored_name, mime_type, size_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING *`,
-        [id, cleanName, storedName, params.mimeType, params.buffer.length]
+        [id, params.shopId ?? null, cleanName, storedName, params.mimeType, params.buffer.length]
       );
       return mapFileMetaRow(res.rows[0]);
     } catch (err) {
@@ -849,7 +1118,7 @@ export const filesDb = {
 };
 
 // ---------------------------------------------------------------------------
-// 6. Retention & Earnings Utilities (5-min file purge + daily/weekly tracking)
+// 6. Retention & Earnings Utilities (5-min file purge + per-shop daily/weekly)
 // ---------------------------------------------------------------------------
 const FILE_RETENTION_MINUTES = 5;
 
@@ -868,7 +1137,7 @@ function getShopTimezoneDate(date: Date, timeZone: string): string {
 
 function getMondayKey(dateStr: string): string {
   const dt = new Date(`${dateStr}T00:00:00Z`);
-  const day = dt.getUTCDay(); // 0=Sun, 1=Mon, ...
+  const day = dt.getUTCDay();
   const diff = day === 0 ? -6 : 1 - day;
   dt.setUTCDate(dt.getUTCDate() + diff);
   return dt.toISOString().slice(0, 10);
@@ -890,11 +1159,10 @@ function formatDayLabel(dateStr: string): string {
   });
 }
 
-/**
- * Permanently deletes uploaded files (both DB row and disk binary, zero backup)
- * 5 minutes after an order is marked Paid at Counter (status = 'completed'),
- * while keeping customer name, phone number, order specs, and amount paid.
- */
+function statsNumber(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 export async function purgeExpiredPaidFiles(): Promise<number> {
   const client = await pool.connect();
   const storedNamesSet = new Set<string>();
@@ -926,8 +1194,6 @@ export async function purgeExpiredPaidFiles(): Promise<number> {
     }
 
     const orderIds = expiredOrdersRes.rows.map((r) => String(r.order_id));
-
-    // Collect every attached uploaded_files ID from both orders and order_files
     const fileIdSet = new Set<string>();
     for (const row of expiredOrdersRes.rows) {
       if (row.file_id) fileIdSet.add(String(row.file_id));
@@ -953,7 +1219,6 @@ export async function purgeExpiredPaidFiles(): Promise<number> {
       }
     }
 
-    // Detach file_id first (FK ON DELETE RESTRICT) and mark file_deleted_at
     await client.query(
       `UPDATE quickcopy.order_files
           SET file_id = NULL,
@@ -988,16 +1253,11 @@ export async function purgeExpiredPaidFiles(): Promise<number> {
   for (const storedName of storedNamesSet) {
     filesDb.deleteStoredBinary(storedName);
   }
-
   return storedNamesSet.size;
 }
 
-/**
- * Deletes completed orders and their files for a clean weekly reset.
- * When onlyBeforeWeekStart is provided, only orders prior to that Monday are purged.
- * Active (pending / printing / ready) orders are always kept safe.
- */
-export async function resetCompletedOrdersData(options?: {
+export async function resetCompletedOrdersData(options: {
+  shopId: string;
   onlyBeforeWeekStart?: string;
   setWeekResetKey?: string;
 }): Promise<{ deletedOrders: number; deletedFiles: number }> {
@@ -1008,9 +1268,9 @@ export async function resetCompletedOrdersData(options?: {
   try {
     await client.query('BEGIN');
 
-    const params: unknown[] = [];
-    let whereClause = "WHERE o.status = 'completed'";
-    if (options?.onlyBeforeWeekStart) {
+    const params: unknown[] = [options.shopId];
+    let whereClause = "WHERE o.status = 'completed' AND o.shop_id = $1";
+    if (options.onlyBeforeWeekStart) {
       params.push(options.onlyBeforeWeekStart);
       whereClause += ` AND o.business_date < $${params.length}::DATE`;
     }
@@ -1052,7 +1312,6 @@ export async function resetCompletedOrdersData(options?: {
     }
 
     if (orderIds.length > 0) {
-      // order_files rows cascade-delete via FK ON DELETE CASCADE
       const delOrdersRes = await client.query(
         'DELETE FROM quickcopy.orders WHERE id = ANY($1::TEXT[])',
         [orderIds]
@@ -1067,10 +1326,10 @@ export async function resetCompletedOrdersData(options?: {
       );
     }
 
-    if (options?.setWeekResetKey) {
+    if (options.setWeekResetKey) {
       await client.query(
-        'UPDATE quickcopy.shop_settings SET last_weekly_reset_key = $1 WHERE id = 1',
-        [options.setWeekResetKey]
+        'UPDATE quickcopy.shops SET last_weekly_reset_key = $2 WHERE id = $1',
+        [options.shopId, options.setWeekResetKey]
       );
     }
 
@@ -1085,50 +1344,55 @@ export async function resetCompletedOrdersData(options?: {
   for (const storedName of storedNamesToDelete) {
     filesDb.deleteStoredBinary(storedName);
   }
-
   return { deletedOrders, deletedFiles: storedNamesToDelete.length };
 }
 
-/**
- * Automatically resets previous weeks' completed order history once each new week
- * (Monday 00:00 in the shop's timezone) begins.
- */
 export async function checkAndRunWeeklyReset(): Promise<{
   didReset: boolean;
   deletedOrders: number;
   deletedFiles: number;
 }> {
-  const cfgRes = await pool.query(
-    'SELECT shop_timezone, last_weekly_reset_key FROM quickcopy.shop_settings WHERE id = 1'
+  const shopsRes = await pool.query(
+    'SELECT id, shop_timezone, last_weekly_reset_key FROM quickcopy.shops'
   );
-  const cfg = cfgRes.rows[0];
-  const tz = String(cfg?.shop_timezone || 'Asia/Kolkata');
-  const lastKey = String(cfg?.last_weekly_reset_key || '');
-  const todayStr = getShopTimezoneDate(new Date(), tz);
-  const currentWeekStart = getMondayKey(todayStr);
+  let totalDeletedOrders = 0;
+  let totalDeletedFiles = 0;
+  let didReset = false;
 
-  if (!lastKey) {
-    await pool.query(
-      'UPDATE quickcopy.shop_settings SET last_weekly_reset_key = $1 WHERE id = 1',
-      [currentWeekStart]
-    );
-    return { didReset: false, deletedOrders: 0, deletedFiles: 0 };
+  for (const cfg of shopsRes.rows) {
+    const shopId = String(cfg.id);
+    const tz = String(cfg.shop_timezone || 'Asia/Kolkata');
+    const lastKey = String(cfg.last_weekly_reset_key || '');
+    const todayStr = getShopTimezoneDate(new Date(), tz);
+    const currentWeekStart = getMondayKey(todayStr);
+
+    if (!lastKey) {
+      await pool.query(
+        'UPDATE quickcopy.shops SET last_weekly_reset_key = $2 WHERE id = $1',
+        [shopId, currentWeekStart]
+      );
+      continue;
+    }
+
+    if (lastKey === currentWeekStart) continue;
+
+    const result = await resetCompletedOrdersData({
+      shopId,
+      onlyBeforeWeekStart: currentWeekStart,
+      setWeekResetKey: currentWeekStart,
+    });
+    didReset = true;
+    totalDeletedOrders += result.deletedOrders;
+    totalDeletedFiles += result.deletedFiles;
   }
 
-  if (lastKey === currentWeekStart) {
-    return { didReset: false, deletedOrders: 0, deletedFiles: 0 };
-  }
-
-  const result = await resetCompletedOrdersData({
-    onlyBeforeWeekStart: currentWeekStart,
-    setWeekResetKey: currentWeekStart,
-  });
-  return { didReset: true, ...result };
+  return { didReset, deletedOrders: totalDeletedOrders, deletedFiles: totalDeletedFiles };
 }
 
-export async function getEarningsSummary(): Promise<EarningsSummary> {
+export async function getEarningsSummaryByShop(shopId: string): Promise<EarningsSummary> {
   const cfgRes = await pool.query(
-    'SELECT shop_timezone, last_weekly_reset_key FROM quickcopy.shop_settings WHERE id = 1'
+    'SELECT shop_timezone, last_weekly_reset_key FROM quickcopy.shops WHERE id = $1',
+    [shopId]
   );
   const cfg = cfgRes.rows[0];
   const tz = String(cfg?.shop_timezone || 'Asia/Kolkata');
@@ -1144,11 +1408,12 @@ export async function getEarningsSummary(): Promise<EarningsSummary> {
             COUNT(*) FILTER (WHERE status = 'completed')::INTEGER AS paid_count,
             COALESCE(SUM(total_cost) FILTER (WHERE status = 'completed'), 0)::NUMERIC AS revenue
        FROM quickcopy.orders
-      WHERE business_date >= $1::DATE
-        AND business_date <= $2::DATE
+      WHERE shop_id = $1
+        AND business_date >= $2::DATE
+        AND business_date <= $3::DATE
       GROUP BY business_date
       ORDER BY business_date ASC`,
-    [weekStart, weekEnd]
+    [shopId, weekStart, weekEnd]
   );
 
   const byDate = new Map<
@@ -1159,7 +1424,7 @@ export async function getEarningsSummary(): Promise<EarningsSummary> {
     byDate.set(String(row.date), {
       ordersCount: Number(row.orders_count),
       paidCount: Number(row.paid_count),
-      revenue: Math.round(Number(row.revenue) * 100) / 100,
+      revenue: statsNumber(Number(row.revenue)),
     });
   }
 
@@ -1173,7 +1438,7 @@ export async function getEarningsSummary(): Promise<EarningsSummary> {
     const stats = byDate.get(date) ?? { ordersCount: 0, paidCount: 0, revenue: 0 };
     weekOrders += stats.ordersCount;
     weekPaidOrders += stats.paidCount;
-    weekRevenue = Math.round((weekRevenue + stats.revenue) * 100) / 100;
+    weekRevenue = statsNumber(weekRevenue + stats.revenue);
     dailyBreakdown.push({
       date,
       label: formatDayLabel(date),
@@ -1197,10 +1462,6 @@ export async function getEarningsSummary(): Promise<EarningsSummary> {
     dailyBreakdown,
     lastWeeklyResetKey,
   };
-}
-
-function statsNumber(n: number): number {
-  return Math.round(n * 100) / 100;
 }
 
 // ---------------------------------------------------------------------------
@@ -1278,11 +1539,6 @@ export const hostSessionsDb = {
   },
 };
 
-/**
- * Permanently deletes ALL previous orders, uploaded file metadata, disk binaries,
- * and token counters (used by the Host Admin Console for a clean reset).
- * Keeps owner accounts, host account, shop settings, and rate card intact.
- */
 export async function purgeAllOrdersAndFiles(): Promise<{
   deletedOrders: number;
   deletedFiles: number;
@@ -1293,21 +1549,16 @@ export async function purgeAllOrdersAndFiles(): Promise<{
 
   try {
     await client.query('BEGIN');
-
     const filesRes = await client.query('SELECT stored_name FROM quickcopy.uploaded_files');
     for (const row of filesRes.rows) {
-      if (row.stored_name) {
-        storedNamesToDelete.push(String(row.stored_name));
-      }
+      if (row.stored_name) storedNamesToDelete.push(String(row.stored_name));
     }
-
     const delOrders = await client.query('DELETE FROM quickcopy.orders');
     deletedOrders = delOrders.rowCount ?? 0;
-
     await client.query('DELETE FROM quickcopy.uploaded_files');
+    await client.query('DELETE FROM quickcopy.shop_token_counters');
     await client.query('DELETE FROM quickcopy.token_counters');
-    await client.query("UPDATE quickcopy.shop_settings SET last_weekly_reset_key = '' WHERE id = 1");
-
+    await client.query("UPDATE quickcopy.shops SET last_weekly_reset_key = ''");
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
@@ -1319,77 +1570,70 @@ export async function purgeAllOrdersAndFiles(): Promise<{
   for (const storedName of storedNamesToDelete) {
     filesDb.deleteStoredBinary(storedName);
   }
-
   return { deletedOrders, deletedFiles: storedNamesToDelete.length };
 }
 
 export async function getHostOverview(): Promise<HostOverviewPayload> {
-  const [host, dbSizeRes, shopRes, ownersRes, orderStatsRes, filesRes] = await Promise.all([
+  const [host, dbSizeRes, ownersRes, filesTotalRes, ordersTotalRes] = await Promise.all([
     hostDb.get(),
     pool.query('SELECT pg_database_size(current_database())::BIGINT AS db_bytes'),
     pool.query(
-      `SELECT shop_name, shop_address,
-              pg_column_size(shop_settings.*)::BIGINT AS row_bytes
-         FROM quickcopy.shop_settings
-        WHERE id = 1`
+      `SELECT o.id, o.name, o.email, o.phone, o.is_paused, o.created_at,
+              pg_column_size(o.*)::BIGINT AS owner_bytes,
+              s.id AS shop_id, s.shop_name, s.shop_address,
+              COALESCE(pg_column_size(s.*), 0)::BIGINT AS shop_bytes,
+              COALESCE(ord.total_orders, 0)::INTEGER AS total_orders,
+              COALESCE(ord.active_orders, 0)::INTEGER AS active_orders,
+              COALESCE(ord.completed_orders, 0)::INTEGER AS completed_orders,
+              COALESCE(ord.orders_bytes, 0)::BIGINT AS orders_bytes,
+              COALESCE(uf.file_bytes, 0)::BIGINT AS file_bytes,
+              COALESCE(uf.file_meta_bytes, 0)::BIGINT AS file_meta_bytes
+         FROM quickcopy.owners AS o
+         LEFT JOIN quickcopy.shops AS s ON s.owner_id = o.id
+         LEFT JOIN LATERAL (
+           SELECT COUNT(*)::INTEGER AS total_orders,
+                  COUNT(*) FILTER (WHERE status <> 'completed')::INTEGER AS active_orders,
+                  COUNT(*) FILTER (WHERE status = 'completed')::INTEGER AS completed_orders,
+                  COALESCE(SUM(pg_column_size(orders.*)), 0)::BIGINT AS orders_bytes
+             FROM quickcopy.orders
+            WHERE shop_id = s.id
+         ) AS ord ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(SUM(size_bytes), 0)::BIGINT AS file_bytes,
+                  COALESCE(SUM(pg_column_size(uploaded_files.*)), 0)::BIGINT AS file_meta_bytes
+             FROM quickcopy.uploaded_files
+            WHERE shop_id = s.id
+         ) AS uf ON TRUE
+        ORDER BY o.created_at DESC`
     ),
-    pool.query(
-      `SELECT id, name, email, phone, is_paused, created_at,
-              pg_column_size(owners.*)::BIGINT AS row_bytes
-         FROM quickcopy.owners
-        ORDER BY created_at DESC`
-    ),
-    pool.query(
-      `SELECT COUNT(*)::INTEGER AS total_orders,
-              COUNT(*) FILTER (WHERE status <> 'completed')::INTEGER AS active_orders,
-              COUNT(*) FILTER (WHERE status = 'completed')::INTEGER AS completed_orders,
-              COALESCE(SUM(pg_column_size(orders.*)), 0)::BIGINT AS orders_row_bytes
-         FROM quickcopy.orders`
-    ),
-    pool.query(
-      `SELECT COALESCE(SUM(size_bytes), 0)::BIGINT AS file_bytes,
-              COALESCE(SUM(pg_column_size(uploaded_files.*)), 0)::BIGINT AS file_meta_bytes
-         FROM quickcopy.uploaded_files`
-    ),
+    pool.query('SELECT COALESCE(SUM(size_bytes), 0)::BIGINT AS file_bytes FROM quickcopy.uploaded_files'),
+    pool.query('SELECT COUNT(*)::INTEGER AS total_orders FROM quickcopy.orders'),
   ]);
 
-  const databaseTotalBytes = Number(dbSizeRes.rows[0]?.db_bytes ?? 0);
-  const filesTotalBytes = Number(filesRes.rows[0]?.file_bytes ?? 0);
-  const filesMetaBytes = Number(filesRes.rows[0]?.file_meta_bytes ?? 0);
-  const shopRow = shopRes.rows[0];
-  const shopName = String(shopRow?.shop_name ?? 'QuickCopy Express');
-  const shopAddress = String(shopRow?.shop_address ?? '');
-  const shopRowBytes = Number(shopRow?.row_bytes ?? 0);
-
-  const statsRow = orderStatsRes.rows[0];
-  const totalOrders = Number(statsRow?.total_orders ?? 0);
-  const activeOrders = Number(statsRow?.active_orders ?? 0);
-  const completedOrders = Number(statsRow?.completed_orders ?? 0);
-  const ordersRowBytes = Number(statsRow?.orders_row_bytes ?? 0);
-
-  const ownersCount = ownersRes.rows.length;
   const toMb = (bytes: number) => Math.round((bytes / (1024 * 1024)) * 1000) / 1000;
+  const databaseTotalBytes = Number(dbSizeRes.rows[0]?.db_bytes ?? 0);
+  const filesTotalBytes = Number(filesTotalRes.rows[0]?.file_bytes ?? 0);
+  const totalOrders = Number(ordersTotalRes.rows[0]?.total_orders ?? 0);
 
-  // Attribute real PostgreSQL row bytes + real stored file bytes to each shop/owner
-  // (current schema shares shop_settings/orders across owners; split cleanly if multiple exist)
-  const shareDivisor = Math.max(1, ownersCount);
   const owners: HostOwnerOverview[] = ownersRes.rows.map((row) => {
-    const ownerRowBytes = Number(row.row_bytes ?? 0);
     const dbUsageBytes =
-      ownerRowBytes + Math.round((shopRowBytes + ordersRowBytes + filesMetaBytes) / shareDivisor);
-    const fileUsageBytes = Math.round(filesTotalBytes / shareDivisor);
+      Number(row.owner_bytes ?? 0) +
+      Number(row.shop_bytes ?? 0) +
+      Number(row.orders_bytes ?? 0) +
+      Number(row.file_meta_bytes ?? 0);
+    const fileUsageBytes = Number(row.file_bytes ?? 0);
     return {
       ownerId: String(row.id),
       ownerName: String(row.name),
       ownerEmail: String(row.email),
       ownerPhone: String(row.phone ?? ''),
       isPaused: Boolean(row.is_paused),
-      shopName,
-      shopAddress,
+      shopName: String(row.shop_name ?? 'QuickCopy Express'),
+      shopAddress: String(row.shop_address ?? ''),
       joinedAt: new Date(row.created_at as string | Date).toISOString(),
-      totalOrders,
-      activeOrders,
-      completedOrders,
+      totalOrders: Number(row.total_orders ?? 0),
+      activeOrders: Number(row.active_orders ?? 0),
+      completedOrders: Number(row.completed_orders ?? 0),
       dbUsageBytes,
       fileUsageBytes,
       totalUsageMb: toMb(dbUsageBytes + fileUsageBytes),
@@ -1405,7 +1649,7 @@ export async function getHostOverview(): Promise<HostOverviewPayload> {
     databaseTotalMb: toMb(databaseTotalBytes),
     filesTotalBytes,
     filesTotalMb: toMb(filesTotalBytes),
-    totalOwners: ownersCount,
+    totalOwners: owners.length,
     totalOrders,
     owners,
   };

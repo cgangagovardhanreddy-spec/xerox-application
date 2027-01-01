@@ -271,4 +271,80 @@ CREATE TRIGGER trg_quickcopy_host_account_updated_at
   FOR EACH ROW
   EXECUTE FUNCTION quickcopy.set_updated_at();
 
+-- -----------------------------------------------------------------------------
+-- 10. Multi-Shop Tenant Support (each owner has their own isolated shop)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quickcopy.shops (
+  id                    TEXT           PRIMARY KEY,
+  owner_id              TEXT           NOT NULL UNIQUE REFERENCES quickcopy.owners (id) ON DELETE CASCADE,
+  shop_name             VARCHAR(120)   NOT NULL DEFAULT 'QuickCopy Express',
+  shop_address          TEXT           NOT NULL DEFAULT '',
+  qr_code               VARCHAR(32)    NOT NULL UNIQUE,
+  qr_version            INTEGER        NOT NULL DEFAULT 1 CHECK (qr_version >= 1),
+  counter_open          BOOLEAN        NOT NULL DEFAULT TRUE,
+  token_prefix          VARCHAR(10)    NOT NULL DEFAULT 'XRX',
+  reset_token_daily     BOOLEAN        NOT NULL DEFAULT FALSE,
+  shop_timezone         VARCHAR(64)    NOT NULL DEFAULT 'Asia/Kolkata',
+  last_weekly_reset_key VARCHAR(16)    NOT NULL DEFAULT '',
+  bw_single             NUMERIC(10, 2) NOT NULL DEFAULT 2.00 CHECK (bw_single >= 0),
+  bw_double             NUMERIC(10, 2) NOT NULL DEFAULT 1.50 CHECK (bw_double >= 0),
+  color_single          NUMERIC(10, 2) NOT NULL DEFAULT 10.00 CHECK (color_single >= 0),
+  color_double          NUMERIC(10, 2) NOT NULL DEFAULT 8.00 CHECK (color_double >= 0),
+  paper_a4              NUMERIC(10, 2) NOT NULL DEFAULT 1.00 CHECK (paper_a4 >= 0),
+  paper_a3              NUMERIC(10, 2) NOT NULL DEFAULT 2.00 CHECK (paper_a3 >= 0),
+  paper_legal           NUMERIC(10, 2) NOT NULL DEFAULT 1.20 CHECK (paper_legal >= 0),
+  binding_none          NUMERIC(10, 2) NOT NULL DEFAULT 0.00 CHECK (binding_none >= 0),
+  binding_staple        NUMERIC(10, 2) NOT NULL DEFAULT 5.00 CHECK (binding_staple >= 0),
+  binding_tape          NUMERIC(10, 2) NOT NULL DEFAULT 25.00 CHECK (binding_tape >= 0),
+  binding_spiral        NUMERIC(10, 2) NOT NULL DEFAULT 40.00 CHECK (binding_spiral >= 0),
+  created_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW(),
+  updated_at            TIMESTAMPTZ    NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_quickcopy_shops_qr_upper
+  ON quickcopy.shops (UPPER(qr_code));
+
+DROP TRIGGER IF EXISTS trg_quickcopy_shops_updated_at ON quickcopy.shops;
+CREATE TRIGGER trg_quickcopy_shops_updated_at
+  BEFORE UPDATE ON quickcopy.shops
+  FOR EACH ROW
+  EXECUTE FUNCTION quickcopy.set_updated_at();
+
+CREATE TABLE IF NOT EXISTS quickcopy.shop_token_counters (
+  shop_id       TEXT         NOT NULL REFERENCES quickcopy.shops (id) ON DELETE CASCADE,
+  counter_date  DATE         NOT NULL,
+  last_value    INTEGER      NOT NULL DEFAULT 0 CHECK (last_value >= 0),
+  updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (shop_id, counter_date)
+);
+
+ALTER TABLE quickcopy.orders
+  ADD COLUMN IF NOT EXISTS shop_id TEXT NULL REFERENCES quickcopy.shops (id) ON DELETE CASCADE;
+
+ALTER TABLE quickcopy.uploaded_files
+  ADD COLUMN IF NOT EXISTS shop_id TEXT NULL REFERENCES quickcopy.shops (id) ON DELETE CASCADE;
+
+CREATE INDEX IF NOT EXISTS idx_quickcopy_orders_shop_id
+  ON quickcopy.orders (shop_id);
+
+CREATE INDEX IF NOT EXISTS idx_quickcopy_uploaded_files_shop_id
+  ON quickcopy.uploaded_files (shop_id);
+
+-- Replace global token uniqueness with per-shop token uniqueness so multiple shops
+-- can each have their own #XRX-001, #XRX-002, ...
+ALTER TABLE quickcopy.orders
+  DROP CONSTRAINT IF EXISTS uq_quickcopy_orders_date_token;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'uq_quickcopy_orders_shop_date_token'
+  ) THEN
+    ALTER TABLE quickcopy.orders
+      ADD CONSTRAINT uq_quickcopy_orders_shop_date_token
+      UNIQUE (shop_id, business_date, token);
+  END IF;
+END
+$$;
+
 COMMIT;

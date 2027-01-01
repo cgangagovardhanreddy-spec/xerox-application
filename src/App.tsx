@@ -181,9 +181,9 @@ export default function App() {
   useEffect(() => {
     if (!ownerToken) return;
     let active = true;
-    void fetchOwnerMe(ownerToken).then((verifiedOwner) => {
+    void fetchOwnerMe(ownerToken).then((verified) => {
       if (!active) return;
-      if (!verifiedOwner) {
+      if (!verified) {
         clearOwnerSession();
         setOwnerToken(null);
         setCurrentOwner(null);
@@ -191,8 +191,10 @@ export default function App() {
         setEarnings(null);
         return;
       }
-      setCurrentOwner(verifiedOwner);
-      saveOwnerSession(ownerToken, verifiedOwner);
+      setCurrentOwner(verified.owner);
+      if (verified.shop) setShop(verified.shop);
+      if (verified.rateCard) setRateCard(verified.rateCard);
+      saveOwnerSession(ownerToken, verified.owner);
     });
     return () => {
       active = false;
@@ -200,10 +202,12 @@ export default function App() {
   }, [ownerToken]);
 
   const syncPublicData = useCallback(async () => {
+    const shopParam = activeView === 'customer' ? scannedShopCode : null;
+    if (!shopParam && !ownerToken) return;
     try {
       const [shopPayload, count] = await Promise.all([
-        fetchShopState(ownerToken),
-        fetchActiveQueueCount(),
+        fetchShopState(ownerToken, shopParam),
+        fetchActiveQueueCount(shopParam, ownerToken),
       ]);
       setShop(shopPayload.shop);
       setRateCard(shopPayload.rateCard);
@@ -211,7 +215,7 @@ export default function App() {
     } catch {
       // Keep current rendered state on transient failure
     }
-  }, [ownerToken]);
+  }, [activeView, ownerToken, scannedShopCode]);
 
   const syncOwnerOrders = useCallback(async () => {
     if (!ownerToken) return;
@@ -241,9 +245,9 @@ export default function App() {
   }, [activeView, scannedShopCode, placedOrders]);
 
   const syncPlacedOrderStatus = useCallback(async () => {
-    if (placedOrders.length === 0) return;
+    if (placedOrders.length === 0 || !scannedShopCode) return;
     const latest = placedOrders[0];
-    const result = await fetchOrderStatusByToken(latest.token);
+    const result = await fetchOrderStatusByToken(latest.token, scannedShopCode);
     if (!result.found) {
       // Order was purged/reset on the server -> unfreeze so customer can start fresh
       setPlacedOrders((prev) => prev.filter((o) => o.token !== latest.token));
@@ -330,11 +334,16 @@ export default function App() {
     []
   );
 
-  const handleOwnerAuthenticated = useCallback((token: string, owner: OwnerAccount) => {
-    saveOwnerSession(token, owner);
-    setOwnerToken(token);
-    setCurrentOwner(owner);
-  }, []);
+  const handleOwnerAuthenticated = useCallback(
+    (token: string, owner: OwnerAccount, shopData?: ShopSettings, rateData?: RateCard) => {
+      saveOwnerSession(token, owner);
+      setOwnerToken(token);
+      setCurrentOwner(owner);
+      if (shopData) setShop(shopData);
+      if (rateData) setRateCard(rateData);
+    },
+    []
+  );
 
   const handleOwnerLogout = useCallback(() => {
     if (ownerToken) {

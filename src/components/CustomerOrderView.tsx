@@ -269,13 +269,17 @@ export function CustomerOrderView({
       });
 
     try {
-      const uploaded = await uploadDocumentFile(file, (percent) => {
-        setUploadItems((prev) =>
-          prev.map((item) =>
-            item.localId === localId ? { ...item, uploadProgress: percent } : item
-          )
-        );
-      });
+      const uploaded = await uploadDocumentFile(
+        file,
+        (percent) => {
+          setUploadItems((prev) =>
+            prev.map((item) =>
+              item.localId === localId ? { ...item, uploadProgress: percent } : item
+            )
+          );
+        },
+        scannedShopCode
+      );
       setUploadItems((prev) =>
         prev.map((item) =>
           item.localId === localId

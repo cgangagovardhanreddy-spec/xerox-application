@@ -9,13 +9,14 @@ import {
   calculateAuthoritativeOrderCost,
   checkAndRunWeeklyReset,
   filesDb,
-  getEarningsSummary,
+  getEarningsSummaryByShop,
   getHostOverview,
   hostDb,
   hostSessionsDb,
   initDatabase,
   ordersDb,
   ownersDb,
+  pool,
   purgeAllOrdersAndFiles,
   purgeExpiredPaidFiles,
   resetCompletedOrdersData,
@@ -27,6 +28,7 @@ import {
   type PrintColor,
   type PrintSides,
   type StoredOwner,
+  type StoredShop,
 } from './server/databases';
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -35,10 +37,6 @@ const MAX_AUTH_ATTEMPTS_PER_WINDOW = 20;
 const RATE_WINDOW_MS = 60 * 1000;
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB (single or combined multi-PDF orders)
 const MAX_FILES_PER_ORDER = 9;
-
-function getAllowedOwnerEmail(): string {
-  return normalizeEmail(process.env.OWNER_EMAIL);
-}
 
 interface PublicOwner {
   id: string;
@@ -85,6 +83,21 @@ function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 120;
 }
 
+/**
+ * If OWNER_EMAIL is configured (single email or comma-separated list), restrict new
+ * shop account creation to those emails. If unset, open multi-shop signup is enabled.
+ */
+function isEmailAllowedForSignup(email: string): boolean {
+  const raw = process.env.OWNER_EMAIL?.trim() ?? '';
+  if (!raw) return true;
+  const allowList = raw
+    .split(',')
+    .map((e) => normalizeEmail(e))
+    .filter(Boolean);
+  if (allowList.length === 0) return true;
+  return allowList.includes(normalizeEmail(email));
+}
+
 function normalizePhoneDigits(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   let digits = raw.replace(/\D/g, '');
@@ -129,18 +142,19 @@ function getBearerToken(req: Request): string | null {
   return token.length >= 32 ? token : null;
 }
 
-async function getAuthenticatedOwner(
+async function getAuthenticatedOwnerWithShop(
   req: Request
-): Promise<{ token: string; owner: StoredOwner } | null> {
+): Promise<{ token: string; owner: StoredOwner; shop: StoredShop } | null> {
   const token = getBearerToken(req);
   if (!token) return null;
   const owner = await sessionsDb.findOwnerByToken(token);
   if (!owner) return null;
-  return { token, owner };
+  const shop = await shopDb.ensureShopForOwner(owner.id);
+  return { token, owner, shop };
 }
 
 function requireOwner(req: Request, res: Response, next: NextFunction): void {
-  void getAuthenticatedOwner(req)
+  void getAuthenticatedOwnerWithShop(req)
     .then((auth) => {
       if (!auth) {
         res.status(401).json({ error: 'Owner sign-in required.' });
@@ -253,14 +267,11 @@ async function runMaintenanceJobs(): Promise<void> {
 
 async function startServer(): Promise<void> {
   await initDatabase();
-  // Seed initial host account once (only if quickcopy.host_account is empty).
-  // After first creation or password change, the database row is the sole source of truth.
   const initialHostUser = (process.env.HOST_INITIAL_USERNAME || 'Cole').trim();
   const initialHostPass = process.env.HOST_INITIAL_PASSWORD || 'Cole@123';
   await hostDb.ensureInitial(initialHostUser, hashPassword(initialHostPass));
   await runMaintenanceJobs();
 
-  // Check every 30s for paid orders past 5-minute file retention and weekly rollovers
   let maintenanceRunning = false;
   const maintenanceTimer = setInterval(() => {
     if (maintenanceRunning) return;
@@ -281,33 +292,23 @@ async function startServer(): Promise<void> {
   app.get(
     '/api/health',
     wrapAsync(async (_req, res) => {
-      await shopDb.get();
+      await pool.query('SELECT 1');
       res.json({ ok: true, database: 'postgresql' });
     })
   );
 
   // -------------------------------------------------------------------------
-  // Owner Authentication Routes (PostgreSQL-backed)
+  // Multi-Shop Owner Authentication Routes (PostgreSQL-backed)
   // -------------------------------------------------------------------------
-  app.get(
-    '/api/owner/status',
-    wrapAsync(async (_req, res) => {
-      res.json({ hasOwner: await ownersDb.hasAny() });
-    })
-  );
+  app.get('/api/owner/status', (_req, res) => {
+    res.json({ hasOwner: false, allowMultiShop: true });
+  });
 
-  // One-time first-run owner claim — locks automatically once an owner exists
+  // Create a new independent shop owner account (email + password)
   app.post(
     '/api/owner/setup',
     rateLimitAuth,
     wrapAsync(async (req, res) => {
-      if (await ownersDb.hasAny()) {
-        res.status(409).json({
-          error: 'An owner account is already configured. Please sign in with your owner credentials.',
-        });
-        return;
-      }
-
       const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
       const rawShopName = typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
       const rawShopAddress =
@@ -332,20 +333,13 @@ async function startServer(): Promise<void> {
         res.status(400).json({ error: 'Please enter your shop address.' });
         return;
       }
-      const allowedOwnerEmail = getAllowedOwnerEmail();
-      if (!allowedOwnerEmail) {
-        res.status(403).json({
-          error: 'Owner setup is disabled. Set OWNER_EMAIL in the server environment first.',
-        });
-        return;
-      }
       if (!isValidEmail(email)) {
         res.status(400).json({ error: 'Please enter a valid email address.' });
         return;
       }
-      if (email !== allowedOwnerEmail) {
+      if (!isEmailAllowedForSignup(email)) {
         res.status(403).json({
-          error: 'This email address is not authorized for first-time owner setup.',
+          error: 'This email address is not authorized to create a shop owner account.',
         });
         return;
       }
@@ -354,22 +348,34 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const owner: StoredOwner = await ownersDb.insert({
-        id: `own-${crypto.randomUUID()}`,
-        name: rawName,
-        email,
-        phone: formatIndianPhone(phoneDigits),
-        passwordHash: hashPassword(password),
-        createdAt: new Date().toISOString(),
-      });
+      const existing = await ownersDb.findByEmail(email);
+      if (existing) {
+        res.status(409).json({
+          error: 'An account with this email already exists. Please log in instead.',
+        });
+        return;
+      }
 
-      await shopDb.setShopDetails({
+      const { owner, shop } = await ownersDb.createWithShop({
+        owner: {
+          id: `own-${crypto.randomUUID()}`,
+          name: rawName,
+          email,
+          phone: formatIndianPhone(phoneDigits),
+          passwordHash: hashPassword(password),
+          createdAt: new Date().toISOString(),
+        },
         shopName: rawShopName,
         shopAddress: rawShopAddress,
       });
 
       const token = await sessionsDb.create(owner.id, SESSION_TTL_MS);
-      res.status(201).json({ token, owner: toPublicOwner(owner) });
+      res.status(201).json({
+        token,
+        owner: toPublicOwner(owner),
+        shop: shop.shop,
+        rateCard: shop.rateCard,
+      });
     })
   );
 
@@ -386,7 +392,7 @@ async function startServer(): Promise<void> {
       }
 
       const matched = await ownersDb.findByEmail(email);
-      if (!matched || !verifyPassword(password, matched.passwordHash)) {
+      if (!matched || !matched.passwordHash || !verifyPassword(password, matched.passwordHash)) {
         res.status(401).json({ error: 'Invalid owner email or password.' });
         return;
       }
@@ -397,11 +403,18 @@ async function startServer(): Promise<void> {
         return;
       }
 
+      const shop = await shopDb.ensureShopForOwner(matched.id);
       const token = await sessionsDb.create(matched.id, SESSION_TTL_MS);
-      res.json({ token, owner: toPublicOwner(matched) });
+      res.json({
+        token,
+        owner: toPublicOwner(matched),
+        shop: shop.shop,
+        rateCard: shop.rateCard,
+      });
     })
   );
 
+  // Google Sign-In works for ANY existing owner OR creates a brand-new isolated shop account
   app.post(
     '/api/owner/google',
     rateLimitAuth,
@@ -420,93 +433,95 @@ async function startServer(): Promise<void> {
       }
 
       let owner = await ownersDb.findByEmail(googleProfile.email);
+      let shop: StoredShop;
+
       if (!owner) {
-        if (!(await ownersDb.hasAny())) {
-          const allowedOwnerEmail = getAllowedOwnerEmail();
-          if (!allowedOwnerEmail) {
-            res.status(403).json({
-              error: 'Owner setup is disabled. Set OWNER_EMAIL in the server environment first.',
-            });
-            return;
-          }
-          if (googleProfile.email !== allowedOwnerEmail) {
-            res.status(403).json({
-              error: 'This Google account is not authorized for first-time owner setup.',
-            });
-            return;
-          }
+        if (!isEmailAllowedForSignup(googleProfile.email)) {
+          res.status(403).json({
+            error: 'This Google account is not authorized to create a shop owner account.',
+          });
+          return;
+        }
 
-          const rawOwnerName =
-            typeof req.body?.name === 'string' && req.body.name.trim()
-              ? req.body.name.trim()
-              : googleProfile.name;
-          const rawShopName =
-            typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
-          const rawShopAddress =
-            typeof req.body?.shopAddress === 'string'
-              ? req.body.shopAddress.trim().slice(0, 300)
-              : '';
-          const phoneDigits = normalizePhoneDigits(req.body?.phone);
+        const rawOwnerName =
+          typeof req.body?.name === 'string' && req.body.name.trim()
+            ? req.body.name.trim()
+            : googleProfile.name;
+        const rawShopName =
+          typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
+        const rawShopAddress =
+          typeof req.body?.shopAddress === 'string'
+            ? req.body.shopAddress.trim().slice(0, 300)
+            : '';
+        const phoneDigits = normalizePhoneDigits(req.body?.phone);
 
-          if (
-            rawOwnerName.length < 2 ||
-            rawOwnerName.length > 80 ||
-            rawShopName.length < 2 ||
-            rawShopName.length > 120 ||
-            phoneDigits.length < 7 ||
-            rawShopAddress.length < 5
-          ) {
-            res.status(400).json({
-              needsProfile: true,
-              error:
-                'To create your owner account with Google, please enter your Shop Name, Owner Name, Phone Number, and Shop Address.',
-              googleProfile: {
-                name: rawOwnerName.slice(0, 80),
-                email: googleProfile.email,
-              },
-            });
-            return;
-          }
+        if (
+          rawOwnerName.length < 2 ||
+          rawOwnerName.length > 80 ||
+          rawShopName.length < 2 ||
+          rawShopName.length > 120 ||
+          phoneDigits.length < 7 ||
+          rawShopAddress.length < 5
+        ) {
+          res.status(400).json({
+            needsProfile: true,
+            error:
+              'To create your shop account with Google, please enter your Shop Name, Owner Name, Phone Number, and Shop Address.',
+            googleProfile: {
+              name: rawOwnerName.slice(0, 80),
+              email: googleProfile.email,
+            },
+          });
+          return;
+        }
 
-          owner = await ownersDb.insert({
+        const created = await ownersDb.createWithShop({
+          owner: {
             id: `own-${crypto.randomUUID()}`,
             name: rawOwnerName.slice(0, 80),
             email: googleProfile.email,
             phone: formatIndianPhone(phoneDigits),
             passwordHash: '',
             createdAt: new Date().toISOString(),
-          });
-          await shopDb.setShopDetails({
-            shopName: rawShopName,
-            shopAddress: rawShopAddress,
-          });
-        } else {
+          },
+          shopName: rawShopName,
+          shopAddress: rawShopAddress,
+        });
+        owner = created.owner;
+        shop = created.shop;
+      } else {
+        if (owner.isPaused) {
           res.status(403).json({
-            error: `Google account ${googleProfile.email} is not authorized as the shop owner account.`,
+            error: 'Your owner account has been paused by the host. Please contact support.',
           });
           return;
         }
-      } else if (owner.isPaused) {
-        res.status(403).json({
-          error: 'Your owner account has been paused by the host. Please contact support.',
-        });
-        return;
+        shop = await shopDb.ensureShopForOwner(owner.id);
       }
 
       const token = await sessionsDb.create(owner.id, SESSION_TTL_MS);
-      res.json({ token, owner: toPublicOwner(owner) });
+      res.json({
+        token,
+        owner: toPublicOwner(owner),
+        shop: shop.shop,
+        rateCard: shop.rateCard,
+      });
     })
   );
 
   app.get(
     '/api/owner/me',
     wrapAsync(async (req, res) => {
-      const auth = await getAuthenticatedOwner(req);
+      const auth = await getAuthenticatedOwnerWithShop(req);
       if (!auth) {
         res.status(401).json({ error: 'Not signed in as owner.' });
         return;
       }
-      res.json({ owner: toPublicOwner(auth.owner) });
+      res.json({
+        owner: toPublicOwner(auth.owner),
+        shop: auth.shop.shop,
+        rateCard: auth.shop.rateCard,
+      });
     })
   );
 
@@ -514,7 +529,7 @@ async function startServer(): Promise<void> {
     '/api/owner/profile',
     requireOwner,
     wrapAsync(async (req, res) => {
-      const auth = await getAuthenticatedOwner(req);
+      const auth = await getAuthenticatedOwnerWithShop(req);
       if (!auth) {
         res.status(401).json({ error: 'Owner sign-in required.' });
         return;
@@ -545,7 +560,7 @@ async function startServer(): Promise<void> {
       const formattedPhone = phoneDigits ? formatIndianPhone(phoneDigits) : '';
       const [updatedOwner, updatedShopState] = await Promise.all([
         ownersDb.updateProfile(auth.owner.id, { name: ownerName, phone: formattedPhone }),
-        shopDb.setShopDetails({ shopName, shopAddress }),
+        shopDb.setShopDetails(auth.shop.id, { shopName, shopAddress }),
       ]);
 
       if (!updatedOwner) {
@@ -697,7 +712,6 @@ async function startServer(): Promise<void> {
       }
 
       const updated = await hostDb.updateCredentials(newUsername, hashPassword(newPassword));
-      // Revoke all old host sessions and issue a fresh token
       await hostSessionsDb.deleteAll();
       const token = await hostSessionsDb.create(SESSION_TTL_MS);
 
@@ -709,12 +723,29 @@ async function startServer(): Promise<void> {
   );
 
   // -------------------------------------------------------------------------
-  // Shop & Rate Card Database Routes (PostgreSQL-backed)
+  // Shop & Rate Card Routes (scoped per shop / QR code)
   // -------------------------------------------------------------------------
   app.get(
     '/api/shop',
-    wrapAsync(async (_req, res) => {
-      res.json(await shopDb.get());
+    wrapAsync(async (req, res) => {
+      const qrParam = typeof req.query.shop === 'string' ? req.query.shop.trim() : '';
+      if (qrParam) {
+        const shop = await shopDb.findByQrCode(qrParam);
+        if (!shop) {
+          res.status(404).json({ error: 'This QR code is inactive or does not exist.' });
+          return;
+        }
+        res.json({ shop: shop.shop, rateCard: shop.rateCard });
+        return;
+      }
+
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (auth) {
+        res.json({ shop: auth.shop.shop, rateCard: auth.shop.rateCard });
+        return;
+      }
+
+      res.status(400).json({ error: 'Missing shop QR code.' });
     })
   );
 
@@ -722,7 +753,12 @@ async function startServer(): Promise<void> {
     '/api/shop/rate-card',
     requireOwner,
     wrapAsync(async (req, res) => {
-      const current = await shopDb.get();
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
+      const current = auth.shop;
       const rc = req.body ?? {};
       const nextRateCard = {
         bwSingle: sanitizeRateValue(rc.bwSingle, current.rateCard.bwSingle),
@@ -744,7 +780,7 @@ async function startServer(): Promise<void> {
           spiral: sanitizeRateValue(rc.binding?.spiral, current.rateCard.binding.spiral),
         },
       };
-      const updated = await shopDb.saveRateCard(nextRateCard);
+      const updated = await shopDb.saveRateCard(current.id, nextRateCard);
       res.json(updated);
     })
   );
@@ -753,12 +789,16 @@ async function startServer(): Promise<void> {
     '/api/shop/counter',
     requireOwner,
     wrapAsync(async (req, res) => {
-      const current = await shopDb.get();
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
       const counterOpen =
         typeof req.body?.counterOpen === 'boolean'
           ? req.body.counterOpen
-          : !current.shop.counterOpen;
-      const updated = await shopDb.setCounterOpen(counterOpen);
+          : !auth.shop.shop.counterOpen;
+      const updated = await shopDb.setCounterOpen(auth.shop.id, counterOpen);
       res.json(updated);
     })
   );
@@ -766,28 +806,58 @@ async function startServer(): Promise<void> {
   app.post(
     '/api/shop/qr/regenerate',
     requireOwner,
-    wrapAsync(async (_req, res) => {
-      const updated = await shopDb.regenerateQr();
+    wrapAsync(async (req, res) => {
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
+      const updated = await shopDb.regenerateQr(auth.shop.id);
       res.json(updated);
     })
   );
 
   // -------------------------------------------------------------------------
-  // Orders Database Routes (PostgreSQL-backed)
+  // Orders Routes (strictly scoped by shop_id)
   // -------------------------------------------------------------------------
   app.get(
     '/api/orders/summary',
-    wrapAsync(async (_req, res) => {
-      const activeCount = await ordersDb.countActive();
-      res.json({ activeCount });
+    wrapAsync(async (req, res) => {
+      const qrParam = typeof req.query.shop === 'string' ? req.query.shop.trim() : '';
+      if (qrParam) {
+        const shop = await shopDb.findByQrCode(qrParam);
+        if (!shop) {
+          res.json({ activeCount: 0 });
+          return;
+        }
+        res.json({ activeCount: await ordersDb.countActiveByShop(shop.id) });
+        return;
+      }
+
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.json({ activeCount: 0 });
+        return;
+      }
+      res.json({ activeCount: await ordersDb.countActiveByShop(auth.shop.id) });
     })
   );
 
   app.get(
     '/api/orders/status/:token',
     wrapAsync(async (req, res) => {
+      const qrParam = typeof req.query.shop === 'string' ? req.query.shop.trim() : '';
+      if (!qrParam) {
+        res.status(400).json({ error: 'Missing shop QR code.' });
+        return;
+      }
+      const shop = await shopDb.findByQrCode(qrParam);
+      if (!shop) {
+        res.status(404).json({ error: 'Shop not found.' });
+        return;
+      }
       const tokenParam = decodeURIComponent(String(req.params.token || '')).toUpperCase();
-      const match = await ordersDb.findByToken(tokenParam);
+      const match = await ordersDb.findByTokenAndShop(tokenParam, shop.id);
       if (!match) {
         res.status(404).json({ error: 'Order not found.' });
         return;
@@ -810,9 +880,14 @@ async function startServer(): Promise<void> {
   app.get(
     '/api/owner/orders',
     requireOwner,
-    wrapAsync(async (_req, res) => {
+    wrapAsync(async (req, res) => {
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
       await purgeExpiredPaidFiles();
-      const orders = await ordersDb.getAll();
+      const orders = await ordersDb.getAllByShop(auth.shop.id);
       res.json({ orders });
     })
   );
@@ -820,8 +895,13 @@ async function startServer(): Promise<void> {
   app.get(
     '/api/owner/earnings',
     requireOwner,
-    wrapAsync(async (_req, res) => {
-      const earnings = await getEarningsSummary();
+    wrapAsync(async (req, res) => {
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
+      const earnings = await getEarningsSummaryByShop(auth.shop.id);
       res.json({ earnings });
     })
   );
@@ -829,9 +909,14 @@ async function startServer(): Promise<void> {
   app.post(
     '/api/owner/reset-week',
     requireOwner,
-    wrapAsync(async (_req, res) => {
-      const result = await resetCompletedOrdersData();
-      const earnings = await getEarningsSummary();
+    wrapAsync(async (req, res) => {
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
+      const result = await resetCompletedOrdersData({ shopId: auth.shop.id });
+      const earnings = await getEarningsSummaryByShop(auth.shop.id);
       res.json({
         deletedOrders: result.deletedOrders,
         deletedFiles: result.deletedFiles,
@@ -843,16 +928,20 @@ async function startServer(): Promise<void> {
   app.post(
     '/api/orders',
     wrapAsync(async (req, res) => {
-      const shopState = await shopDb.get();
-      if (!shopState.shop.counterOpen) {
-        res.status(409).json({ error: 'The shop counter is temporarily paused.' });
+      const body = req.body ?? {};
+      const scannedCode = typeof body.qrCode === 'string' ? body.qrCode.trim() : '';
+      if (!scannedCode) {
+        res.status(400).json({ error: 'Please scan a valid shop QR code to place an order.' });
         return;
       }
 
-      const body = req.body ?? {};
-      const scannedCode = typeof body.qrCode === 'string' ? body.qrCode.trim() : '';
-      if (scannedCode && scannedCode !== shopState.shop.qrCode) {
+      const shopState = await shopDb.findByQrCode(scannedCode);
+      if (!shopState) {
         res.status(400).json({ error: 'This QR code is no longer active.' });
+        return;
+      }
+      if (!shopState.shop.counterOpen) {
+        res.status(409).json({ error: 'The shop counter is temporarily paused.' });
         return;
       }
 
@@ -888,7 +977,6 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      // Accept either multi-file array `body.files` (max 9, total <= 50 MB) or legacy single `body.fileId`
       const rawFilesList: Array<{ fileId: string; pages: number }> = Array.isArray(body.files)
         ? body.files.map((item: { fileId?: unknown; pages?: unknown }) => ({
             fileId: typeof item?.fileId === 'string' ? item.fileId.trim() : '',
@@ -929,9 +1017,13 @@ async function startServer(): Promise<void> {
           });
           return;
         }
+        if (meta.shopId && meta.shopId !== shopState.id) {
+          res.status(403).json({
+            error: 'One or more uploaded documents belong to another shop.',
+          });
+          return;
+        }
 
-        // Every uploaded file (PDF, converted image, or converted DOCX) is stored as a PDF.
-        // Always re-read from disk and count pages authoritatively on the server for pricing.
         const safePath = filesDb.resolveSafePath(meta);
         if (!safePath) {
           res.status(400).json({
@@ -988,6 +1080,7 @@ async function startServer(): Promise<void> {
 
       const order = await ordersDb.createWithToken({
         id: `ord-${crypto.randomUUID()}`,
+        shopId: shopState.id,
         customerName,
         customerPhone: formatIndianPhone(phoneDigits),
         fileId: firstFile.fileId,
@@ -1023,8 +1116,13 @@ async function startServer(): Promise<void> {
     '/api/orders/:id/advance',
     requireOwner,
     wrapAsync(async (req, res) => {
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
       const id = String(req.params.id || '');
-      const existing = await ordersDb.findById(id);
+      const existing = await ordersDb.findByIdAndShop(id, auth.shop.id);
       if (!existing) {
         res.status(404).json({ error: 'Order not found.' });
         return;
@@ -1034,13 +1132,13 @@ async function startServer(): Promise<void> {
         res.json({ order: existing });
         return;
       }
-      const updated = await ordersDb.advanceStatus(id, nextStatus);
+      const updated = await ordersDb.advanceStatus(id, auth.shop.id, nextStatus);
       res.json({ order: updated });
     })
   );
 
   // -------------------------------------------------------------------------
-  // Uploaded Files Database Routes (metadata in PostgreSQL, bytes on disk)
+  // Uploaded Files Routes (auto-convert to PDF, strictly scoped by shop_id)
   // -------------------------------------------------------------------------
   app.post(
     '/api/files',
@@ -1058,9 +1156,20 @@ async function startServer(): Promise<void> {
 
       const rawName = req.header('x-file-name');
       const rawMime = req.header('x-file-type') || 'application/octet-stream';
+      const qrCode = req.header('x-shop-code')?.trim() || '';
       if (!rawName) {
         res.status(400).json({ error: 'Missing file name header.' });
         return;
+      }
+
+      let shopId: string | null = null;
+      if (qrCode) {
+        const shop = await shopDb.findByQrCode(qrCode);
+        if (!shop) {
+          res.status(400).json({ error: 'This QR code is no longer active.' });
+          return;
+        }
+        shopId = shop.id;
       }
 
       let decodedName = rawName;
@@ -1081,6 +1190,7 @@ async function startServer(): Promise<void> {
           return;
         }
         const meta = await filesDb.saveFileBuffer({
+          shopId,
           originalName: prepared.originalName,
           mimeType: prepared.mimeType,
           buffer: prepared.buffer,
@@ -1103,7 +1213,6 @@ async function startServer(): Promise<void> {
     })
   );
 
-  // Lightweight public check so a customer page refresh knows if its uploaded file still exists
   app.get(
     '/api/files/:id/check',
     wrapAsync(async (req, res) => {
@@ -1122,14 +1231,19 @@ async function startServer(): Promise<void> {
     })
   );
 
-  // Only authenticated shop owner can preview/download customer documents
+  // Only the owning shop's authenticated owner can preview/download their customer PDFs
   app.get(
     '/api/files/:id',
     requireOwner,
     wrapAsync(async (req, res) => {
+      const auth = await getAuthenticatedOwnerWithShop(req);
+      if (!auth) {
+        res.status(401).json({ error: 'Owner sign-in required.' });
+        return;
+      }
       const id = String(req.params.id || '');
       const meta = await filesDb.findMetaById(id);
-      if (!meta) {
+      if (!meta || meta.shopId !== auth.shop.id) {
         res.status(404).json({ error: 'File not found.' });
         return;
       }
@@ -1157,7 +1271,6 @@ async function startServer(): Promise<void> {
     })
   );
 
-  // Error handler for API errors (never leaks stack traces to clients)
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
     console.error('Server error:', err);
     if (req.path.startsWith('/api/')) {

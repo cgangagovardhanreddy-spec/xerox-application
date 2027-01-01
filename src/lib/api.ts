@@ -29,6 +29,8 @@ export interface UploadedFileResponse {
 export interface OwnerAuthResponse {
   token: string;
   owner: OwnerAccount;
+  shop?: ShopSettings;
+  rateCard?: RateCard;
 }
 
 async function readError(response: Response, fallback: string): Promise<string> {
@@ -53,8 +55,12 @@ function ownerHeaders(ownerToken: string, extra?: Record<string, string>): Recor
 // ---------------------------------------------------------------------------
 // Public & Customer Endpoints
 // ---------------------------------------------------------------------------
-export async function fetchShopState(ownerToken?: string | null): Promise<ShopPayload> {
-  const response = await fetch('/api/shop', {
+export async function fetchShopState(
+  ownerToken?: string | null,
+  shopCode?: string | null
+): Promise<ShopPayload> {
+  const query = shopCode ? `?shop=${encodeURIComponent(shopCode)}` : '';
+  const response = await fetch(`/api/shop${query}`, {
     headers: ownerToken ? { Authorization: `Bearer ${ownerToken}` } : undefined,
   });
   if (!response.ok) {
@@ -63,8 +69,14 @@ export async function fetchShopState(ownerToken?: string | null): Promise<ShopPa
   return (await response.json()) as ShopPayload;
 }
 
-export async function fetchActiveQueueCount(): Promise<number> {
-  const response = await fetch('/api/orders/summary');
+export async function fetchActiveQueueCount(
+  shopCode?: string | null,
+  ownerToken?: string | null
+): Promise<number> {
+  const query = shopCode ? `?shop=${encodeURIComponent(shopCode)}` : '';
+  const response = await fetch(`/api/orders/summary${query}`, {
+    headers: ownerToken ? { Authorization: `Bearer ${ownerToken}` } : undefined,
+  });
   if (!response.ok) return 0;
   const data = (await response.json()) as { activeCount: number };
   return data.activeCount;
@@ -82,10 +94,14 @@ export async function checkUploadedFileExists(fileId: string): Promise<boolean> 
 }
 
 export async function fetchOrderStatusByToken(
-  token: string
+  token: string,
+  shopCode?: string | null
 ): Promise<{ found: boolean; order: Partial<PrintOrder> | null }> {
   try {
-    const response = await fetch(`/api/orders/status/${encodeURIComponent(token)}`);
+    const query = shopCode ? `?shop=${encodeURIComponent(shopCode)}` : '';
+    const response = await fetch(
+      `/api/orders/status/${encodeURIComponent(token)}${query}`
+    );
     if (response.status === 404) return { found: false, order: null };
     if (!response.ok) return { found: true, order: null };
     const data = (await response.json()) as { order: Partial<PrintOrder> };
@@ -130,7 +146,8 @@ export async function createOrderApi(
 
 export function uploadDocumentFile(
   file: File,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  shopCode?: string | null
 ): Promise<UploadedFileResponse> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -138,6 +155,9 @@ export function uploadDocumentFile(
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
     xhr.setRequestHeader('X-File-Type', file.type || 'application/octet-stream');
+    if (shopCode) {
+      xhr.setRequestHeader('X-Shop-Code', shopCode);
+    }
     xhr.timeout = 120_000;
 
     xhr.upload.onprogress = (event) => {
@@ -227,14 +247,19 @@ export async function loginOwnerAccount(payload: {
   return (await response.json()) as OwnerAuthResponse;
 }
 
-export async function fetchOwnerMe(ownerToken: string): Promise<OwnerAccount | null> {
+export async function fetchOwnerMe(
+  ownerToken: string
+): Promise<{ owner: OwnerAccount; shop?: ShopSettings; rateCard?: RateCard } | null> {
   try {
     const response = await fetch('/api/owner/me', {
       headers: ownerHeaders(ownerToken),
     });
     if (!response.ok) return null;
-    const data = (await response.json()) as { owner: OwnerAccount };
-    return data.owner;
+    return (await response.json()) as {
+      owner: OwnerAccount;
+      shop?: ShopSettings;
+      rateCard?: RateCard;
+    };
   } catch {
     return null;
   }

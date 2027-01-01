@@ -1,17 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import {
-  fetchOwnerStatus,
   loginOwnerAccount,
   loginOwnerWithGoogle,
   setupOwnerAccount,
 } from '../lib/api';
 import { getCachedGoogleAccessToken, signInWithGooglePopup } from '../lib/googleAuth';
-import type { OwnerAccount } from '../types';
+import type { OwnerAccount, RateCard, ShopSettings } from '../types';
 import { GoogleSignInButton } from './GoogleSignInButton';
 
 interface OwnerAuthGateProps {
   initialMode?: 'login' | 'setup';
-  onAuthenticated: (token: string, owner: OwnerAccount) => void;
+  onAuthenticated: (
+    token: string,
+    owner: OwnerAccount,
+    shop?: ShopSettings,
+    rateCard?: RateCard
+  ) => void;
   onBackHome: () => void;
 }
 
@@ -20,8 +24,17 @@ export function OwnerAuthGate({
   onAuthenticated,
   onBackHome,
 }: OwnerAuthGateProps) {
-  const [checking, setChecking] = useState(true);
-  const [hasOwner, setHasOwner] = useState<boolean>(true);
+  const [mode, setMode] = useState<'login' | 'setup'>(
+    initialMode === 'setup' ? 'setup' : 'login'
+  );
+
+  useEffect(() => {
+    if (initialMode === 'login' || initialMode === 'setup') {
+      setMode(initialMode);
+    }
+  }, [initialMode]);
+
+  const isSignup = mode === 'setup';
 
   const [shopName, setShopName] = useState('');
   const [shopAddress, setShopAddress] = useState('');
@@ -37,20 +50,6 @@ export function OwnerAuthGate({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [pendingGoogleToken, setPendingGoogleToken] = useState<string | null>(null);
   const [pendingGoogleEmail, setPendingGoogleEmail] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    fetchOwnerStatus()
-      .then((exists) => {
-        if (active) setHasOwner(exists);
-      })
-      .finally(() => {
-        if (active) setChecking(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const validateSetupDetails = (): string | null => {
     if (shopName.trim().length < 2) {
@@ -79,7 +78,7 @@ export function OwnerAuthGate({
     setPendingGoogleEmail(null);
     setPassword('');
     setConfirmPassword('');
-    onAuthenticated(res.token, res.owner);
+    onAuthenticated(res.token, res.owner, res.shop, res.rateCard);
   };
 
   const handleGoogleSignIn = async () => {
@@ -96,6 +95,7 @@ export function OwnerAuthGate({
       if (typed.needsProfile) {
         const cached = getCachedGoogleAccessToken();
         if (cached) {
+          setMode('setup');
           setPendingGoogleToken(cached);
           setPendingGoogleEmail(typed.googleProfile?.email ?? null);
           if (!name.trim() && typed.googleProfile?.name) {
@@ -117,7 +117,7 @@ export function OwnerAuthGate({
     e.preventDefault();
     setError(null);
 
-    if (!hasOwner) {
+    if (isSignup) {
       const profileError = validateSetupDetails();
       if (profileError) {
         setError(profileError);
@@ -165,7 +165,7 @@ export function OwnerAuthGate({
         });
         setPassword('');
         setConfirmPassword('');
-        onAuthenticated(res.token, res.owner);
+        onAuthenticated(res.token, res.owner, res.shop, res.rateCard);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Could not create owner account.');
       } finally {
@@ -186,7 +186,7 @@ export function OwnerAuthGate({
         password,
       });
       setPassword('');
-      onAuthenticated(res.token, res.owner);
+      onAuthenticated(res.token, res.owner, res.shop, res.rateCard);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid owner email or password.');
     } finally {
@@ -227,227 +227,246 @@ export function OwnerAuthGate({
 
       <main className="flex-1 flex items-center justify-center px-gutter-md py-gutter-xl">
         <div className="w-full max-w-md bg-light-surface-container-lowest border border-light-outline-variant rounded overflow-hidden">
-          <div className="px-gutter-lg py-gutter-md border-b border-light-outline-variant">
-            <h2 className="font-headline text-headline-md text-light-on-surface">
-              {checking
-                ? 'Loading...'
-                : hasOwner
-                  ? 'Owner Dashboard Login'
-                  : 'Create Owner Account'}
-            </h2>
-            <p className="font-body text-body-md text-light-on-surface-variant mt-gutter-xs">
-              {checking
-                ? 'Checking shop owner setup status.'
-                : hasOwner
-                  ? 'Sign in to access the live print queue, customer PDFs, and rate card settings.'
-                  : 'First-time setup: create the owner account that protects your Owner Dashboard.'}
-            </p>
+          <div className="px-gutter-lg py-gutter-md border-b border-light-outline-variant flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 className="font-headline text-headline-md text-light-on-surface">
+                {isSignup ? 'Create Shop Account' : 'Owner Dashboard Login'}
+              </h2>
+              <p className="font-body text-body-md text-light-on-surface-variant mt-gutter-xs">
+                {isSignup
+                  ? 'Set up your own shop with a unique QR code, queue, rate card, and earnings.'
+                  : 'Sign in to access your shop queue, customer PDFs, QR poster, and earnings.'}
+              </p>
+            </div>
           </div>
 
-          {!checking && (
-            <form onSubmit={handleSubmit} noValidate className="p-gutter-lg flex flex-col gap-gutter-md">
-              {initialMode === 'setup' && hasOwner && (
+          <form onSubmit={handleSubmit} noValidate className="p-gutter-lg flex flex-col gap-gutter-md">
+            {/* Mode Switch */}
+            <div className="grid grid-cols-2 gap-1 p-1 bg-light-surface-container rounded-sm border border-light-outline-variant">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                  setPendingGoogleToken(null);
+                  setPendingGoogleEmail(null);
+                }}
+                className={`py-1.5 rounded-sm font-body text-label-sm transition-colors duration-100 ${
+                  !isSignup
+                    ? 'bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant'
+                    : 'text-light-on-surface-variant hover:text-light-on-surface border border-transparent'
+                }`}
+              >
+                Log In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('setup');
+                  setError(null);
+                }}
+                className={`py-1.5 rounded-sm font-body text-label-sm transition-colors duration-100 ${
+                  isSignup
+                    ? 'bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant'
+                    : 'text-light-on-surface-variant hover:text-light-on-surface border border-transparent'
+                }`}
+              >
+                Create Account
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-gutter-sm">
+              <GoogleSignInButton
+                label="Continue with Google"
+                loading={googleLoading}
+                disabled={submitting}
+                onClick={() => void handleGoogleSignIn()}
+              />
+              {error && (
                 <p
-                  role="status"
-                  className="bg-info-container border border-info/30 rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-on-info-container"
+                  role="alert"
+                  className="bg-light-error-container border border-light-error rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-light-on-error-container"
                 >
-                  An owner account is already configured for this shop. Please log in below.
+                  {error}
                 </p>
               )}
-
-              <div className="flex flex-col gap-gutter-sm">
-                <GoogleSignInButton
-                  label="Continue with Google"
-                  loading={googleLoading}
-                  disabled={submitting}
-                  onClick={() => void handleGoogleSignIn()}
-                />
-                {error && (
-                  <p
-                    role="alert"
-                    className="bg-light-error-container border border-light-error rounded-sm px-gutter-md py-gutter-sm font-body text-body-md text-light-on-error-container"
-                  >
-                    {error}
-                  </p>
-                )}
-                <div className="flex items-center gap-gutter-sm" aria-hidden="true">
-                  <div className="flex-1 h-px bg-light-outline-variant" />
-                  <span className="font-body text-label-sm text-light-on-surface-variant">or</span>
-                  <div className="flex-1 h-px bg-light-outline-variant" />
-                </div>
+              <div className="flex items-center gap-gutter-sm" aria-hidden="true">
+                <div className="flex-1 h-px bg-light-outline-variant" />
+                <span className="font-body text-label-sm text-light-on-surface-variant">or</span>
+                <div className="flex-1 h-px bg-light-outline-variant" />
               </div>
+            </div>
 
-              {!hasOwner && (
-                <>
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-body text-label-lg text-light-on-surface">
-                      Shop Name <span className="text-light-primary">*</span>
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={shopName}
-                      onChange={(e) => setShopName(e.target.value)}
-                      placeholder="e.g., Sri Lakshmi Xerox & Binding"
-                      className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                    />
-                  </label>
+            {isSignup && (
+              <>
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-lg text-light-on-surface">
+                    Shop Name <span className="text-light-primary">*</span>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={shopName}
+                    onChange={(e) => setShopName(e.target.value)}
+                    placeholder="e.g., Sri Lakshmi Xerox & Binding"
+                    className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  />
+                </label>
 
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-body text-label-lg text-light-on-surface">
-                      Owner Name <span className="text-light-primary">*</span>
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      placeholder="e.g., Ramesh Kumar"
-                      className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                    />
-                  </label>
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-lg text-light-on-surface">
+                    Owner Name <span className="text-light-primary">*</span>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g., Ramesh Kumar"
+                    className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  />
+                </label>
 
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-body text-label-lg text-light-on-surface">
-                      Owner Phone Number <span className="text-light-primary">*</span>
-                    </span>
-                    <div className="relative flex items-center">
-                      <span
-                        className="absolute left-gutter-md font-mono text-mono-md text-light-on-surface-variant pointer-events-none"
-                        aria-hidden="true"
-                      >
-                        +91
-                      </span>
-                      <input
-                        type="tel"
-                        inputMode="numeric"
-                        required
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="Enter 10-digit mobile number"
-                        className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                      />
-                    </div>
-                  </label>
-
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-body text-label-lg text-light-on-surface">
-                      Shop Address <span className="text-light-primary">*</span>
-                    </span>
-                    <input
-                      type="text"
-                      required
-                      value={shopAddress}
-                      onChange={(e) => setShopAddress(e.target.value)}
-                      placeholder="e.g., Shop No. 4, Near Main College Gate"
-                      className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                    />
-                  </label>
-
-                  {pendingGoogleEmail && (
-                    <div
-                      role="status"
-                      className="bg-success-container border border-success/30 rounded-sm px-gutter-md py-gutter-sm font-body text-label-sm text-on-success-container"
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-lg text-light-on-surface">
+                    Owner Phone Number <span className="text-light-primary">*</span>
+                  </span>
+                  <div className="relative flex items-center">
+                    <span
+                      className="absolute left-gutter-md font-mono text-mono-md text-light-on-surface-variant pointer-events-none"
+                      aria-hidden="true"
                     >
-                      Google verified (<strong>{pendingGoogleEmail}</strong>). Fill all 4 required fields above and click below to finish creating your account.
-                    </div>
-                  )}
-                </>
-              )}
+                      +91
+                    </span>
+                    <input
+                      type="tel"
+                      inputMode="numeric"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="Enter 10-digit mobile number"
+                      className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
+                  </div>
+                </label>
 
-              {!pendingGoogleToken && (
-                <>
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-lg text-light-on-surface">
+                    Shop Address <span className="text-light-primary">*</span>
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    value={shopAddress}
+                    onChange={(e) => setShopAddress(e.target.value)}
+                    placeholder="e.g., Shop No. 4, Near Main College Gate"
+                    className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  />
+                </label>
+
+                {pendingGoogleEmail && (
+                  <div
+                    role="status"
+                    className="bg-success-container border border-success/30 rounded-sm px-gutter-md py-gutter-sm font-body text-label-sm text-on-success-container"
+                  >
+                    Google verified (<strong>{pendingGoogleEmail}</strong>). Fill all 4 required fields above and click below to create your shop account.
+                  </div>
+                )}
+              </>
+            )}
+
+            {!pendingGoogleToken && (
+              <>
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-lg text-light-on-surface">
+                    Owner Email <span className="text-light-primary">*</span>
+                  </span>
+                  <div className="relative flex items-center">
+                    <span
+                      className="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant text-title-lg pointer-events-none"
+                      aria-hidden="true"
+                    >
+                      mail
+                    </span>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="owner@gmail.com"
+                      className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
+                  </div>
+                </label>
+
+                <label className="flex flex-col gap-gutter-xs">
+                  <span className="font-body text-label-lg text-light-on-surface">
+                    Password <span className="text-light-primary">*</span>
+                  </span>
+                  <div className="relative flex items-center">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={isSignup ? 'new-password' : 'current-password'}
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={isSignup ? 'At least 6 characters' : 'Enter owner password'}
+                      className="w-full pl-gutter-md pr-11 py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2 w-8 h-8 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface"
+                    >
+                      <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+                        {showPassword ? 'visibility_off' : 'visibility'}
+                      </span>
+                    </button>
+                  </div>
+                </label>
+
+                {isSignup && (
                   <label className="flex flex-col gap-gutter-xs">
                     <span className="font-body text-label-lg text-light-on-surface">
-                      Owner Email <span className="text-light-primary">*</span>
+                      Confirm Password <span className="text-light-primary">*</span>
                     </span>
-                    <div className="relative flex items-center">
-                      <span
-                        className="material-symbols-outlined absolute left-gutter-md text-light-on-surface-variant text-title-lg pointer-events-none"
-                        aria-hidden="true"
-                      >
-                        mail
-                      </span>
-                      <input
-                        type="email"
-                        autoComplete="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="owner@gmail.com"
-                        className="w-full pl-11 pr-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                      />
-                    </div>
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter password"
+                      className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                    />
                   </label>
+                )}
+              </>
+            )}
 
-                  <label className="flex flex-col gap-gutter-xs">
-                    <span className="font-body text-label-lg text-light-on-surface">
-                      Password <span className="text-light-primary">*</span>
-                    </span>
-                    <div className="relative flex items-center">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete={hasOwner ? 'current-password' : 'new-password'}
-                        required
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={hasOwner ? 'Enter owner password' : 'At least 6 characters'}
-                        className="w-full pl-gutter-md pr-11 py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-2 w-8 h-8 rounded-sm inline-flex items-center justify-center text-light-on-surface-variant hover:text-light-on-surface"
-                      >
-                        <span className="material-symbols-outlined text-title-md" aria-hidden="true">
-                          {showPassword ? 'visibility_off' : 'visibility'}
-                        </span>
-                      </button>
-                    </div>
-                  </label>
-
-                  {!hasOwner && (
-                    <label className="flex flex-col gap-gutter-xs">
-                      <span className="font-body text-label-lg text-light-on-surface">
-                        Confirm Password <span className="text-light-primary">*</span>
-                      </span>
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        required
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Re-enter password"
-                        className="w-full px-gutter-md py-gutter-sm min-h-[44px] rounded-sm bg-light-surface-container-lowest text-light-on-surface border border-light-outline font-body text-body-lg focus:outline-none focus:border-light-primary focus:ring-1 focus:ring-light-primary"
-                      />
-                    </label>
-                  )}
-                </>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting || googleLoading}
-                className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-lg hover:bg-light-primary-container disabled:opacity-50 transition-colors duration-100"
-              >
-                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                  {hasOwner ? 'lock_open' : 'admin_panel_settings'}
-                </span>
-                <span>
-                  {submitting
-                    ? hasOwner
-                      ? 'Signing In...'
-                      : 'Setting Up Owner Account...'
-                    : pendingGoogleToken
-                      ? 'Finish Creating Account with Google'
-                      : hasOwner
-                        ? 'Log In to Dashboard'
-                        : 'Create Owner Account & Open Dashboard'}
-                </span>
-              </button>
-            </form>
-          )}
+            <button
+              type="submit"
+              disabled={submitting || googleLoading}
+              className="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm min-h-[48px] rounded-sm bg-light-primary text-light-on-primary border border-light-primary font-body text-label-lg hover:bg-light-primary-container disabled:opacity-50 transition-colors duration-100"
+            >
+              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                {isSignup ? 'admin_panel_settings' : 'lock_open'}
+              </span>
+              <span>
+                {submitting
+                  ? isSignup
+                    ? 'Creating Shop Account...'
+                    : 'Signing In...'
+                  : pendingGoogleToken
+                    ? 'Finish Creating Account with Google'
+                    : isSignup
+                      ? 'Create Shop Account & Open Dashboard'
+                      : 'Log In to Dashboard'}
+              </span>
+            </button>
+          </form>
         </div>
       </main>
     </div>
