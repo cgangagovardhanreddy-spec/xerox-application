@@ -6,6 +6,11 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { createServer as createViteServer } from 'vite';
 import { convertUploadToPdf, countPdfPagesStrict } from './server/convertToPdf';
 import {
+  resolveFilePageBreakdown,
+  type FileColorMode,
+  type FilePrintMode,
+} from './src/lib/pageRanges';
+import {
   calculateAuthoritativeOrderCost,
   checkAndRunWeeklyReset,
   filesDb,
@@ -977,13 +982,43 @@ async function startServer(): Promise<void> {
         return;
       }
 
-      const rawFilesList: Array<{ fileId: string; pages: number }> = Array.isArray(body.files)
-        ? body.files.map((item: { fileId?: unknown; pages?: unknown }) => ({
-            fileId: typeof item?.fileId === 'string' ? item.fileId.trim() : '',
-            pages: Math.floor(Number(item?.pages)),
-          }))
+      const rawFilesList: Array<{
+        fileId: string;
+        printMode: FilePrintMode;
+        pageRange: string;
+        colorMode: FileColorMode;
+        colorPages: string;
+      }> = Array.isArray(body.files)
+        ? body.files.map(
+            (item: {
+              fileId?: unknown;
+              printMode?: unknown;
+              pageRange?: unknown;
+              colorMode?: unknown;
+              colorPages?: unknown;
+            }) => ({
+              fileId: typeof item?.fileId === 'string' ? item.fileId.trim() : '',
+              printMode: item?.printMode === 'custom' ? 'custom' : 'all',
+              pageRange: typeof item?.pageRange === 'string' ? item.pageRange.trim() : 'all',
+              colorMode:
+                item?.colorMode === 'bw' ||
+                item?.colorMode === 'color' ||
+                item?.colorMode === 'mixed'
+                  ? item.colorMode
+                  : color,
+              colorPages: typeof item?.colorPages === 'string' ? item.colorPages.trim() : '',
+            })
+          )
         : typeof body.fileId === 'string' && body.fileId.trim()
-          ? [{ fileId: body.fileId.trim(), pages: Math.floor(Number(body.pages)) }]
+          ? [
+              {
+                fileId: body.fileId.trim(),
+                printMode: 'all',
+                pageRange: 'all',
+                colorMode: color,
+                colorPages: '',
+              },
+            ]
           : [];
 
       if (rawFilesList.length === 0) {
@@ -1005,9 +1040,17 @@ async function startServer(): Promise<void> {
         mimeType?: string;
         sizeBytes: number;
         pages: number;
+        printMode: FilePrintMode;
+        pageRange: string;
+        colorMode: FileColorMode;
+        colorPages: string;
+        bwPageCount: number;
+        colorPageCount: number;
       }> = [];
       let totalSizeBytes = 0;
       let totalPages = 0;
+      let totalBwPages = 0;
+      let totalColorPages = 0;
 
       for (const entry of rawFilesList) {
         const meta = entry.fileId ? await filesDb.findMetaById(entry.fileId) : null;
@@ -1031,10 +1074,10 @@ async function startServer(): Promise<void> {
           });
           return;
         }
-        let authoritativePages: number;
+        let pdfTotalPages: number;
         try {
           const pdfBuffer = fs.readFileSync(safePath);
-          authoritativePages = await countPdfPagesStrict(pdfBuffer);
+          pdfTotalPages = await countPdfPagesStrict(pdfBuffer);
         } catch (err) {
           res.status(400).json({
             error:
@@ -1045,14 +1088,43 @@ async function startServer(): Promise<void> {
           return;
         }
 
+        const breakdown = resolveFilePageBreakdown({
+          totalPages: pdfTotalPages,
+          printMode: entry.printMode,
+          pageRange: entry.pageRange,
+          colorMode: entry.colorMode,
+          colorPagesSpec: entry.colorPages,
+        });
+        if (breakdown.error) {
+          res.status(400).json({
+            error: `${meta.originalName}: ${breakdown.error}`,
+          });
+          return;
+        }
+
+        const resolvedColorMode: FileColorMode =
+          entry.colorMode === 'mixed' && breakdown.colorCount === 0
+            ? 'bw'
+            : entry.colorMode === 'mixed' && breakdown.bwCount === 0
+              ? 'color'
+              : entry.colorMode;
+
         totalSizeBytes += meta.sizeBytes;
-        totalPages += authoritativePages;
+        totalPages += breakdown.selectedCount;
+        totalBwPages += breakdown.bwCount;
+        totalColorPages += breakdown.colorCount;
         resolvedFiles.push({
           fileId: meta.id,
           originalName: meta.originalName,
           mimeType: meta.mimeType,
           sizeBytes: meta.sizeBytes,
-          pages: authoritativePages,
+          pages: pdfTotalPages,
+          printMode: entry.printMode,
+          pageRange: breakdown.normalizedPageRange,
+          colorMode: resolvedColorMode,
+          colorPages: breakdown.normalizedColorPages,
+          bwPageCount: breakdown.bwCount,
+          colorPageCount: breakdown.colorCount,
         });
       }
 
@@ -1073,8 +1145,20 @@ async function startServer(): Promise<void> {
           ? firstFile.originalName
           : `${resolvedFiles.length} PDFs (${firstFile.originalName} +${resolvedFiles.length - 1})`;
 
+      const derivedColor: PrintColor =
+        totalColorPages > 0 && totalBwPages === 0 ? 'color' : color;
+
       const pricing = calculateAuthoritativeOrderCost(
-        { pages: totalPages, color, sides, paperSize, binding, copies },
+        {
+          pages: totalPages,
+          bwPages: totalBwPages,
+          colorPages: totalColorPages,
+          color: derivedColor,
+          sides,
+          paperSize,
+          binding,
+          copies,
+        },
         shopState.rateCard
       );
 

@@ -409,39 +409,62 @@ export function OwnerDashboardView({
                                     Boolean(file.fileDeletedAt) ||
                                     (order.status === 'completed' && !file.fileId);
                                   return (
-                                    <div key={file.id} className="flex flex-wrap items-center gap-gutter-xs">
-                                      <span className="shrink-0 font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-sm bg-light-surface-container-high text-light-primary tabular-nums">
-                                        {file.fileLabel}
-                                      </span>
-                                      <span className="font-body text-body-md font-semibold text-light-on-surface break-words">
-                                        {file.originalName}
-                                      </span>
-                                      <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
-                                        ({file.pages}p)
-                                      </span>
-                                      {isFileDeleted ? (
-                                        <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-body text-[11px] whitespace-nowrap">
-                                          <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
-                                            delete_outline
-                                          </span>
-                                          <span>Deleted</span>
+                                    <div key={file.id} className="flex flex-col gap-0.5">
+                                      <div className="flex flex-wrap items-center gap-gutter-xs">
+                                        <span className="shrink-0 font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded-sm bg-light-surface-container-high text-light-primary tabular-nums">
+                                          {file.fileLabel}
                                         </span>
-                                      ) : (
-                                        <button
-                                          type="button"
-                                          onClick={() => setPreviewTarget({ order, file })}
-                                          className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-body text-label-sm transition-colors duration-100 whitespace-nowrap ${
-                                            order.status === 'printing'
-                                              ? 'bg-info-container text-on-info-container border border-info/40 hover:bg-info-container/80'
-                                              : 'bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high'
-                                          }`}
-                                        >
-                                          <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-                                            print
+                                        <span className="font-body text-body-md font-semibold text-light-on-surface break-words">
+                                          {file.originalName}
+                                        </span>
+                                        <span className="font-mono text-[11px] text-light-on-surface-variant tabular-nums">
+                                          ({file.pages}p)
+                                        </span>
+                                        {isFileDeleted ? (
+                                          <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-surface-container text-light-on-surface-variant font-body text-[11px] whitespace-nowrap">
+                                            <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                                              delete_outline
+                                            </span>
+                                            <span>Deleted</span>
                                           </span>
-                                          <span>Print</span>
-                                        </button>
-                                      )}
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            onClick={() => setPreviewTarget({ order, file })}
+                                            className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-sm font-body text-label-sm transition-colors duration-100 whitespace-nowrap ${
+                                              order.status === 'printing'
+                                                ? 'bg-info-container text-on-info-container border border-info/40 hover:bg-info-container/80'
+                                                : 'bg-light-surface-container border border-light-outline-variant text-light-on-surface hover:bg-light-surface-container-high'
+                                            }`}
+                                          >
+                                            <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+                                              print
+                                            </span>
+                                            <span>Print</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="flex flex-wrap items-center gap-1.5 pl-1">
+                                        <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-light-surface-container text-light-on-surface">
+                                          Pages:{' '}
+                                          {!file.pageRange || file.pageRange === 'all'
+                                            ? 'All'
+                                            : file.pageRange}
+                                        </span>
+                                        {file.colorMode === 'mixed' && (file.colorPageCount ?? 0) > 0 ? (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container">
+                                            Color: {file.colorPages} ({file.colorPageCount}p) · B&amp;W: {file.bwPageCount}p
+                                          </span>
+                                        ) : file.colorMode === 'color' ? (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-info-container text-on-info-container">
+                                            Color ({file.colorPageCount || file.pages}p)
+                                          </span>
+                                        ) : (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-light-surface-container text-light-on-surface-variant">
+                                            B&amp;W ({file.bwPageCount || file.pages}p)
+                                          </span>
+                                        )}
+                                      </div>
                                     </div>
                                   );
                                 })}

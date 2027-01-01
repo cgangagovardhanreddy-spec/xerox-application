@@ -1,11 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { checkUploadedFileExists, uploadDocumentFile } from '../lib/api';
+import {
+  resolveFilePageBreakdown,
+  type FileColorMode,
+  type FilePrintMode,
+} from '../lib/pageRanges';
 import { detectDocumentPages, formatFileSize } from '../lib/pdfPages';
 import {
   BINDING_META,
-  calculateOrderCost,
   formatINR,
   ORDER_STATUS_META,
+  roundCurrency,
 } from '../lib/store';
 import type {
   BindingType,
@@ -36,6 +41,10 @@ interface UploadItem {
   fileId?: string;
   pages: number;
   pagesInput: string;
+  printMode: FilePrintMode;
+  pageRange: string;
+  colorMode: FileColorMode;
+  colorPages: string;
   sourceLabel: string;
   isDetecting: boolean;
   isUploading: boolean;
@@ -51,6 +60,10 @@ interface SavedCustomerDraft {
     mimeType?: string;
     fileId: string;
     pages: number;
+    printMode?: FilePrintMode;
+    pageRange?: string;
+    colorMode?: FileColorMode;
+    colorPages?: string;
     sourceLabel: string;
   }>;
   customerName: string;
@@ -122,6 +135,13 @@ export function CustomerOrderView({
       fileId: item.fileId,
       pages: Math.max(1, item.pages || 1),
       pagesInput: String(Math.max(1, item.pages || 1)),
+      printMode: item.printMode === 'custom' ? 'custom' : 'all',
+      pageRange: item.pageRange ?? '',
+      colorMode:
+        item.colorMode === 'color' || item.colorMode === 'mixed'
+          ? item.colorMode
+          : 'bw',
+      colorPages: item.colorPages ?? '',
       sourceLabel: item.sourceLabel || 'Uploaded',
       isDetecting: false,
       isUploading: false,
@@ -180,6 +200,10 @@ export function CustomerOrderView({
           mimeType: i.mimeType,
           fileId: i.fileId!,
           pages: i.pages,
+          printMode: i.printMode,
+          pageRange: i.pageRange,
+          colorMode: i.colorMode,
+          colorPages: i.colorPages,
           sourceLabel: i.sourceLabel,
         })),
       customerName,
@@ -213,13 +237,45 @@ export function CustomerOrderView({
     [uploadItems]
   );
 
-  const totalPages = useMemo(
+  const itemBreakdowns = useMemo(
     () =>
-      uploadItems.length === 0
-        ? 1
-        : uploadItems.reduce((sum, i) => sum + Math.max(1, i.pages || 1), 0),
+      new Map(
+        uploadItems.map((item) => [
+          item.localId,
+          resolveFilePageBreakdown({
+            totalPages: item.pages,
+            printMode: item.printMode,
+            pageRange: item.pageRange,
+            colorMode: item.colorMode,
+            colorPagesSpec: item.colorPages,
+          }),
+        ])
+      ),
     [uploadItems]
   );
+
+  const pageTotals = useMemo(() => {
+    if (uploadItems.length === 0) {
+      return { totalSelected: 0, totalBw: 0, totalColor: 0, hasRangeError: false };
+    }
+    let totalSelected = 0;
+    let totalBw = 0;
+    let totalColor = 0;
+    let hasRangeError = false;
+    for (const item of uploadItems) {
+      const bd = itemBreakdowns.get(item.localId);
+      if (!bd || bd.error) {
+        hasRangeError = true;
+        continue;
+      }
+      totalSelected += bd.selectedCount;
+      totalBw += bd.bwCount;
+      totalColor += bd.colorCount;
+    }
+    return { totalSelected, totalBw, totalColor, hasRangeError };
+  }, [uploadItems, itemBreakdowns]);
+
+  const totalPages = pageTotals.totalSelected || 1;
 
   const isAnyUploading = useMemo(
     () => uploadItems.some((i) => i.isUploading),
@@ -234,14 +290,29 @@ export function CustomerOrderView({
     );
   }, [uploadItems]);
 
-  const cost = useMemo(
-    () =>
-      calculateOrderCost(
-        { pages: totalPages, color, sides, paperSize: 'A4', binding, copies },
-        rateCard
-      ),
-    [totalPages, color, sides, binding, copies, rateCard]
-  );
+  const cost = useMemo(() => {
+    const bwRate = sides === 'single' ? rateCard.bwSingle : rateCard.bwDouble;
+    const colorRate = sides === 'single' ? rateCard.colorSingle : rateCard.colorDouble;
+    const multiplier = rateCard.paperMultipliers.A4 ?? 1;
+    const safeCopies = Math.max(1, Math.floor(copies || 1));
+
+    const printCost =
+      uploadItems.length === 0
+        ? roundCurrency(
+            (color === 'bw' ? bwRate : colorRate) * multiplier * safeCopies
+          )
+        : roundCurrency(
+            (pageTotals.totalBw * bwRate + pageTotals.totalColor * colorRate) *
+              multiplier *
+              safeCopies
+          );
+    const bindingCost = roundCurrency((rateCard.binding[binding] ?? 0) * safeCopies);
+    return {
+      printCost,
+      bindingCost,
+      totalCost: roundCurrency(printCost + bindingCost),
+    };
+  }, [uploadItems.length, pageTotals.totalBw, pageTotals.totalColor, color, sides, binding, copies, rateCard]);
 
   const uploadSingleItem = async (localId: string, file: File) => {
     void detectDocumentPages(file)
@@ -373,6 +444,10 @@ export function CustomerOrderView({
       mimeType: file.type || undefined,
       pages: 1,
       pagesInput: '1',
+      printMode: 'all',
+      pageRange: '',
+      colorMode: color,
+      colorPages: '',
       sourceLabel: 'Detecting pages...',
       isDetecting: true,
       isUploading: true,
@@ -406,6 +481,13 @@ export function CustomerOrderView({
     setFormError(null);
   };
 
+  const updateUploadItem = (localId: string, patch: Partial<UploadItem>) => {
+    setUploadItems((prev) =>
+      prev.map((item) => (item.localId === localId ? { ...item, ...patch } : item))
+    );
+    if (formError) setFormError(null);
+  };
+
   const handleSubmitOrder = async () => {
     if (!shop.counterOpen) {
       setFormError('The shop counter is temporarily paused. Please check with the desk.');
@@ -427,6 +509,13 @@ export function CustomerOrderView({
     if (uploadItems.length === 0) {
       setFormError('Please upload at least one PDF or document before generating a token.');
       return;
+    }
+    for (const item of uploadItems) {
+      const bd = itemBreakdowns.get(item.localId);
+      if (bd?.error) {
+        setFormError(`${item.fileName}: ${bd.error}`);
+        return;
+      }
     }
     if (!customerName.trim()) {
       setFormError('Please enter your name so the counter can call your token.');
@@ -468,16 +557,25 @@ export function CustomerOrderView({
           uploadItems.length === 1 ? first.sourceLabel : `${uploadItems.length} documents uploaded`,
         fileId: first.fileId,
         mimeType: first.mimeType,
-        files: uploadItems.map((i, idx) => ({
-          id: i.localId,
-          fileId: i.fileId,
-          fileLabel: letterForIndex(idx),
-          originalName: i.fileName,
-          mimeType: i.mimeType,
-          sizeBytes: i.fileSizeBytes,
-          pages: i.pages,
-          sortOrder: idx,
-        })),
+        files: uploadItems.map((i, idx) => {
+          const bd = itemBreakdowns.get(i.localId);
+          return {
+            id: i.localId,
+            fileId: i.fileId,
+            fileLabel: letterForIndex(idx),
+            originalName: i.fileName,
+            mimeType: i.mimeType,
+            sizeBytes: i.fileSizeBytes,
+            pages: i.pages,
+            printMode: i.printMode,
+            pageRange: bd?.normalizedPageRange || 'all',
+            colorMode: i.colorMode,
+            colorPages: bd?.normalizedColorPages || '',
+            bwPageCount: bd?.bwCount ?? i.pages,
+            colorPageCount: bd?.colorCount ?? 0,
+            sortOrder: idx,
+          };
+        }),
         pages: totalPages,
         color,
         sides,
@@ -907,22 +1005,146 @@ export function CustomerOrderView({
                       </div>
                     )}
 
-                    {/* Per-file uploaded success badge */}
-                    {!item.isUploading && item.fileId && !item.uploadError && (
-                      <div className="flex items-center justify-between gap-gutter-xs">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success">
-                          <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                            check_circle
-                          </span>
-                          {item.sourceLabel.startsWith('Converted')
-                            ? 'Converted to PDF (100%)'
-                            : 'Uploaded (100%)'}
-                        </span>
-                        <span className="font-mono text-mono-sm font-semibold text-light-on-surface tabular-nums">
-                          {item.pages} {item.pages === 1 ? 'page' : 'pages'}
-                        </span>
-                      </div>
-                    )}
+                    {/* Per-file uploaded success badge + Page Range & Color Split */}
+                    {!item.isUploading && item.fileId && !item.uploadError && (() => {
+                      const bd = itemBreakdowns.get(item.localId);
+                      return (
+                        <div className="flex flex-col gap-gutter-xs pt-0.5">
+                          <div className="flex items-center justify-between gap-gutter-xs">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success">
+                              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                                check_circle
+                              </span>
+                              {item.sourceLabel.startsWith('Converted')
+                                ? 'Converted to PDF (100%)'
+                                : 'Uploaded (100%)'}
+                            </span>
+                            <span className="font-mono text-mono-sm font-semibold text-light-on-surface tabular-nums">
+                              {item.pages} {item.pages === 1 ? 'page' : 'pages'} in PDF
+                            </span>
+                          </div>
+
+                          {/* Pages to Print: All vs Selected */}
+                          <div className="flex flex-col gap-1 pt-1 border-t border-light-outline-variant/60">
+                            <div className="flex items-center justify-between gap-gutter-xs">
+                              <span className="font-body text-[11px] text-light-on-surface-variant">
+                                Pages to Print
+                              </span>
+                              <div className="inline-flex rounded-sm border border-light-outline-variant bg-white overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateUploadItem(item.localId, {
+                                      printMode: 'all',
+                                      pageRange: '',
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 font-body text-[11px] font-semibold transition-colors ${
+                                    item.printMode === 'all'
+                                      ? 'bg-light-primary text-light-on-primary'
+                                      : 'text-light-on-surface-variant hover:text-light-on-surface'
+                                  }`}
+                                >
+                                  All
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateUploadItem(item.localId, {
+                                      printMode: 'custom',
+                                    })
+                                  }
+                                  className={`px-2 py-0.5 font-body text-[11px] font-semibold transition-colors ${
+                                    item.printMode === 'custom'
+                                      ? 'bg-light-primary text-light-on-primary'
+                                      : 'text-light-on-surface-variant hover:text-light-on-surface'
+                                  }`}
+                                >
+                                  Selected
+                                </button>
+                              </div>
+                            </div>
+
+                            {item.printMode === 'custom' && (
+                              <input
+                                type="text"
+                                value={item.pageRange}
+                                onChange={(e) =>
+                                  updateUploadItem(item.localId, { pageRange: e.target.value })
+                                }
+                                placeholder={`e.g., 1-${Math.min(3, item.pages)}, ${item.pages}`}
+                                className="w-full px-2 py-1 rounded-sm bg-white border border-light-outline font-mono text-[12px] text-light-on-surface focus:outline-none focus:border-light-primary"
+                              />
+                            )}
+                          </div>
+
+                          {/* Color vs B&W split per PDF */}
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between gap-gutter-xs">
+                              <span className="font-body text-[11px] text-light-on-surface-variant">
+                                Color Option
+                              </span>
+                              <div className="inline-flex rounded-sm border border-light-outline-variant bg-white overflow-hidden">
+                                {(
+                                  [
+                                    { id: 'bw', label: 'B&W' },
+                                    { id: 'color', label: 'Color' },
+                                    { id: 'mixed', label: 'Split' },
+                                  ] as const
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() =>
+                                      updateUploadItem(item.localId, {
+                                        colorMode: opt.id,
+                                        ...(opt.id !== 'mixed' ? { colorPages: '' } : {}),
+                                      })
+                                    }
+                                    className={`px-2 py-0.5 font-body text-[11px] font-semibold transition-colors ${
+                                      item.colorMode === opt.id
+                                        ? 'bg-light-primary text-light-on-primary'
+                                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {item.colorMode === 'mixed' && (
+                              <input
+                                type="text"
+                                value={item.colorPages}
+                                onChange={(e) =>
+                                  updateUploadItem(item.localId, { colorPages: e.target.value })
+                                }
+                                placeholder="Color pages (e.g., 1, 5-6) — rest B&W"
+                                className="w-full px-2 py-1 rounded-sm bg-white border border-light-outline font-mono text-[12px] text-light-on-surface focus:outline-none focus:border-light-primary"
+                              />
+                            )}
+                          </div>
+
+                          {/* Live breakdown or validation error */}
+                          {bd?.error ? (
+                            <p role="alert" className="text-[11px] text-light-error font-semibold">
+                              {bd.error}
+                            </p>
+                          ) : bd ? (
+                            <p className="font-mono text-[11px] text-light-on-surface-variant">
+                              Print: {bd.normalizedPageRange === 'all' ? `All (${bd.selectedCount}p)` : `${bd.normalizedPageRange} (${bd.selectedCount}p)`}
+                              {' · '}
+                              {bd.colorCount > 0 && bd.bwCount > 0
+                                ? `Color: ${bd.normalizedColorPages} (${bd.colorCount}p) · B&W: ${bd.bwCount}p`
+                                : bd.colorCount > 0
+                                  ? `All Color (${bd.colorCount}p)`
+                                  : `All B&W (${bd.bwCount}p)`}
+                            </p>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
 
                     {/* Per-file error */}
                     {!item.isUploading && item.uploadError && (

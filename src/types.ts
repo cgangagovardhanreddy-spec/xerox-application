@@ -21,6 +21,9 @@ export interface OwnerAccount {
   createdAt: string;
 }
 
+export type FilePrintMode = 'all' | 'custom';
+export type FileColorMode = 'bw' | 'color' | 'mixed';
+
 export interface OrderFileItem {
   id: string;
   fileId?: string;
@@ -29,6 +32,12 @@ export interface OrderFileItem {
   mimeType?: string;
   sizeBytes: number;
   pages: number;
+  printMode?: FilePrintMode;
+  pageRange?: string; // 'all' or '1-5, 8'
+  colorMode?: FileColorMode;
+  colorPages?: string; // '' or '1, 5-6'
+  bwPageCount?: number;
+  colorPageCount?: number;
   sortOrder: number;
   fileDeletedAt?: string;
 }

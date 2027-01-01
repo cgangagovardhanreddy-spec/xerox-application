@@ -172,7 +172,19 @@ export function DocumentPreviewModal({
             <div>
               <span className="block font-body text-label-sm text-light-on-surface-variant">Print Setup</span>
               <span className="font-body text-label-lg text-light-on-surface">
-                {order.color === 'bw' ? 'B&W' : 'Color'} · {order.sides === 'double' ? 'Double' : 'Single'} · {order.paperSize}
+                {selectedFile?.colorMode === 'mixed'
+                  ? `Color: ${selectedFile.colorPages} · B&W: rest`
+                  : selectedFile?.colorMode === 'color'
+                    ? 'All Color'
+                    : selectedFile?.colorMode === 'bw'
+                      ? 'All B&W'
+                      : order.color === 'bw'
+                        ? 'B&W'
+                        : 'Color'}{' '}
+                · {order.sides === 'double' ? 'Double' : 'Single'} · {order.paperSize}
+                {selectedFile?.pageRange && selectedFile.pageRange !== 'all'
+                  ? ` · Pages: ${selectedFile.pageRange}`
+                  : ' · All Pages'}
               </span>
             </div>
             <div>

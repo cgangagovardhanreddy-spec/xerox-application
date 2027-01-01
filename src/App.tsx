@@ -371,7 +371,14 @@ export default function App() {
         mimeType: orderData.mimeType,
         files: orderData.files
           ?.filter((f) => Boolean(f.fileId))
-          .map((f) => ({ fileId: f.fileId!, pages: f.pages })),
+          .map((f) => ({
+            fileId: f.fileId!,
+            pages: f.pages,
+            printMode: f.printMode ?? 'all',
+            pageRange: f.pageRange ?? 'all',
+            colorMode: f.colorMode ?? orderData.color,
+            colorPages: f.colorPages ?? '',
+          })),
         pages: orderData.pages,
         color: orderData.color,
         sides: orderData.sides,

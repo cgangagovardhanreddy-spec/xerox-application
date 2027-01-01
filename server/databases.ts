@@ -53,6 +53,9 @@ export interface ShopDatabaseState {
   rateCard: RateCard;
 }
 
+export type FilePrintMode = 'all' | 'custom';
+export type FileColorMode = 'bw' | 'color' | 'mixed';
+
 export interface OrderFileItem {
   id: string;
   fileId?: string;
@@ -61,6 +64,12 @@ export interface OrderFileItem {
   mimeType?: string;
   sizeBytes: number;
   pages: number;
+  printMode?: FilePrintMode;
+  pageRange?: string;
+  colorMode?: FileColorMode;
+  colorPages?: string;
+  bwPageCount?: number;
+  colorPageCount?: number;
   sortOrder: number;
   fileDeletedAt?: string;
 }
@@ -132,6 +141,12 @@ export interface CreateOrderFileInput {
   mimeType?: string;
   sizeBytes: number;
   pages: number;
+  printMode: FilePrintMode;
+  pageRange: string;
+  colorMode: FileColorMode;
+  colorPages: string;
+  bwPageCount: number;
+  colorPageCount: number;
 }
 
 export interface CreateOrderInput {
@@ -471,6 +486,12 @@ function mapOrderFileRow(row: Record<string, unknown>): OrderFileItem {
     mimeType: row.mime_type ? String(row.mime_type) : undefined,
     sizeBytes: Number(row.size_bytes),
     pages: Number(row.pages),
+    printMode: (row.print_mode as FilePrintMode) || 'all',
+    pageRange: String(row.page_range || 'all'),
+    colorMode: (row.color_mode as FileColorMode) || 'bw',
+    colorPages: String(row.color_pages || ''),
+    bwPageCount: Number(row.bw_page_count ?? 0),
+    colorPageCount: Number(row.color_page_count ?? 0),
     sortOrder: Number(row.sort_order),
     fileDeletedAt: row.file_deleted_at
       ? new Date(row.file_deleted_at as string | Date).toISOString()
@@ -982,9 +1003,10 @@ export const ordersDb = {
         const ofRes = await client.query(
           `INSERT INTO quickcopy.order_files (
              id, order_id, file_id, file_label, original_name,
-             mime_type, size_bytes, pages, sort_order
+             mime_type, size_bytes, pages, print_mode, page_range,
+             color_mode, color_pages, bw_page_count, color_page_count, sort_order
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
            RETURNING *`,
           [
             `of-${crypto.randomUUID()}`,
@@ -995,6 +1017,12 @@ export const ordersDb = {
             f.mimeType ?? null,
             f.sizeBytes,
             f.pages,
+            f.printMode,
+            f.pageRange,
+            f.colorMode,
+            f.colorPages,
+            f.bwPageCount,
+            f.colorPageCount,
             idx,
           ]
         );
@@ -1658,6 +1686,8 @@ export async function getHostOverview(): Promise<HostOverviewPayload> {
 export function calculateAuthoritativeOrderCost(
   params: {
     pages: number;
+    bwPages?: number;
+    colorPages?: number;
     color: PrintColor;
     sides: PrintSides;
     paperSize: PaperSize;
@@ -1666,16 +1696,21 @@ export function calculateAuthoritativeOrderCost(
   },
   rateCard: RateCard
 ): { printCost: number; bindingCost: number; totalCost: number } {
-  const baseRate =
-    params.color === 'bw'
-      ? params.sides === 'single'
-        ? rateCard.bwSingle
-        : rateCard.bwDouble
-      : params.sides === 'single'
-        ? rateCard.colorSingle
-        : rateCard.colorDouble;
   const multiplier = rateCard.paperMultipliers[params.paperSize] ?? 1;
-  const printCost = Math.round(params.pages * baseRate * multiplier * params.copies * 100) / 100;
+  const bwRate = params.sides === 'single' ? rateCard.bwSingle : rateCard.bwDouble;
+  const colorRate = params.sides === 'single' ? rateCard.colorSingle : rateCard.colorDouble;
+
+  let printCostPerCopy: number;
+  if (params.bwPages !== undefined || params.colorPages !== undefined) {
+    const bwCount = Math.max(0, params.bwPages ?? 0);
+    const colorCount = Math.max(0, params.colorPages ?? 0);
+    printCostPerCopy = (bwCount * bwRate + colorCount * colorRate) * multiplier;
+  } else {
+    const baseRate = params.color === 'bw' ? bwRate : colorRate;
+    printCostPerCopy = params.pages * baseRate * multiplier;
+  }
+
+  const printCost = Math.round(printCostPerCopy * params.copies * 100) / 100;
   const bindingCost = Math.round((rateCard.binding[params.binding] ?? 0) * params.copies * 100) / 100;
   const totalCost = Math.round((printCost + bindingCost) * 100) / 100;
   return { printCost, bindingCost, totalCost };

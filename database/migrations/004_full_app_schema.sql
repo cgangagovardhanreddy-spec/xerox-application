@@ -180,18 +180,37 @@ ALTER TABLE quickcopy.orders
 -- 7b. Order Files (1:N — supports up to 9 PDFs per order with #XRX-001A..I IDs)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS quickcopy.order_files (
-  id              TEXT          PRIMARY KEY,
-  order_id        TEXT          NOT NULL REFERENCES quickcopy.orders (id) ON DELETE CASCADE,
-  file_id         TEXT          NULL REFERENCES quickcopy.uploaded_files (id) ON DELETE RESTRICT,
-  file_label      VARCHAR(32)   NOT NULL,
-  original_name   VARCHAR(120)  NOT NULL,
-  mime_type       VARCHAR(100)  NULL,
-  size_bytes      BIGINT        NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
-  pages           INTEGER       NOT NULL DEFAULT 1 CHECK (pages BETWEEN 1 AND 2000),
-  sort_order      SMALLINT      NOT NULL DEFAULT 0,
-  file_deleted_at TIMESTAMPTZ   NULL,
-  created_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+  id               TEXT          PRIMARY KEY,
+  order_id         TEXT          NOT NULL REFERENCES quickcopy.orders (id) ON DELETE CASCADE,
+  file_id          TEXT          NULL REFERENCES quickcopy.uploaded_files (id) ON DELETE RESTRICT,
+  file_label       VARCHAR(32)   NOT NULL,
+  original_name    VARCHAR(120)  NOT NULL,
+  mime_type        VARCHAR(100)  NULL,
+  size_bytes       BIGINT        NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+  pages            INTEGER       NOT NULL DEFAULT 1 CHECK (pages BETWEEN 1 AND 2000),
+  print_mode       VARCHAR(16)   NOT NULL DEFAULT 'all',
+  page_range       VARCHAR(120)  NOT NULL DEFAULT 'all',
+  color_mode       VARCHAR(16)   NOT NULL DEFAULT 'bw',
+  color_pages      VARCHAR(120)  NOT NULL DEFAULT '',
+  bw_page_count    INTEGER       NOT NULL DEFAULT 0,
+  color_page_count INTEGER       NOT NULL DEFAULT 0,
+  sort_order       SMALLINT      NOT NULL DEFAULT 0,
+  file_deleted_at  TIMESTAMPTZ   NULL,
+  created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS print_mode VARCHAR(16) NOT NULL DEFAULT 'all';
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS page_range VARCHAR(120) NOT NULL DEFAULT 'all';
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS color_mode VARCHAR(16) NOT NULL DEFAULT 'bw';
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS color_pages VARCHAR(120) NOT NULL DEFAULT '';
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS bw_page_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS color_page_count INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_quickcopy_order_files_order_id
   ON quickcopy.order_files (order_id, sort_order ASC);

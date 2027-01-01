@@ -120,7 +120,14 @@ export async function createOrderApi(
     fileSourceLabel: string;
     fileId?: string;
     mimeType?: string;
-    files?: Array<{ fileId: string; pages: number }>;
+    files?: Array<{
+      fileId: string;
+      pages: number;
+      printMode?: 'all' | 'custom';
+      pageRange?: string;
+      colorMode?: 'bw' | 'color' | 'mixed';
+      colorPages?: string;
+    }>;
     pages: number;
     color: PrintColor;
     sides: PrintSides;
