@@ -1,36 +1,40 @@
 # QuickCopy Express — PostgreSQL Database
 
-The backend ([server.ts](file:///f:/Final/server.ts) and [server/databases.ts](file:///f:/Final/server/databases.ts)) connects directly to PostgreSQL using `DATABASE_URL` from `.env`. All fake/seed/baseline data and legacy JSON database files (`.data/*.json`) have been removed.
+The backend (`server.ts` and `server/databases.ts`) connects directly to PostgreSQL using `DATABASE_URL`. Migrations run automatically on server startup and can be executed manually with `npm run db:migrate`.
 
-## Active Schema (`quickcopy`)
+## Schema (`quickcopy`)
 
-Applied automatically on server startup and manually via `npm.cmd run db:migrate` from [`migrations/004_full_app_schema.sql`](migrations/004_full_app_schema.sql):
+Defined in [`migrations/004_full_app_schema.sql`](migrations/004_full_app_schema.sql). Contains no fake or seed orders, owners, or uploaded files — only the single-row configuration tables (`shop_settings` and `rate_card`) are initialized with defaults.
 
 | Table | Purpose |
 | --- | --- |
-| `quickcopy.owners` | Shop owner account(s) (email + scrypt password hash, or empty hash for Google OAuth). |
-| `quickcopy.owner_sessions` | Active owner bearer sessions (stored only as SHA-256 hashes). |
-| `quickcopy.shop_settings` | Single-row (`id = 1`) shop name, active QR code/version, counter open/paused flag, and token settings. |
-| `quickcopy.rate_card` | Single-row (`id = 1`) B&W/color print rates, paper multipliers, and binding charges. |
-| `quickcopy.token_counters` | Concurrency-safe sequential token counter (`#XRX-001`, `#XRX-002`, ...). |
-| `quickcopy.uploaded_files` | Metadata for real customer uploads (file bytes live privately in `.data/files/`). |
-| `quickcopy.orders` | Real customer print orders, pricing calculated server-side, deadline (`needed_by`), and status lifecycle. |
+| `quickcopy.owners` | Owner account(s): `id`, `name`, `email`, `phone`, `is_paused`, `password_hash` (`scrypt`), `created_at`. |
+| `quickcopy.owner_sessions` | Active owner bearer sessions (stored only as SHA-256 hashes; cascades on owner delete). |
+| `quickcopy.shop_settings` | Single-row (`id = 1`) shop name, shop address, active QR code/version, counter open/paused flag, token prefix/reset settings, and `last_weekly_reset_key`. |
+| `quickcopy.rate_card` | Single-row (`id = 1`) B&W/color rates, paper multipliers, and binding charges. |
+| `quickcopy.token_counters` | Row-locked atomic sequence counter for `#XRX-001`, `#XRX-002`, etc. |
+| `quickcopy.uploaded_files` | Metadata for uploaded customer files (up to 50 MB / `52,428,800` bytes). File binaries are stored privately on disk (`FILES_DIR`, default `.data/files/`). |
+| `quickcopy.orders` | Customer print orders, authoritative server-calculated pricing, optional `needed_by` deadline, `status`, `paid_at`, and `file_deleted_at`. |
+| `quickcopy.order_files` | 1:N mapping from `orders` to uploaded files (up to 9 files per order). Assigns each file a sequential label (`#XRX-001A` … `#XRX-001I`), original name, size, server-verified PDF page count, and `file_deleted_at`. |
+| `quickcopy.host_account` | Single-row (`id = 1`) platform host admin credentials (`username`, `scrypt` `password_hash`). |
+| `quickcopy.host_sessions` | Active host bearer sessions (stored only as SHA-256 hashes). |
 
-> **Note:** Earlier draft SQL files (`001_initial_schema.sql`, `002_token_generation.sql`, `003_add_needed_by.sql`) target a separate `xerox_app` GCS-only design and are not used by the live server.
+## Retention & Cleanup Behavior
 
-## Run Locally with Docker Compose
+- **5-minute file deletion after payment:** `purgeExpiredPaidFiles()` runs on startup, every 30 seconds, and on owner order refreshes. Once `status = 'completed'` and `paid_at <= NOW() - 5 minutes`, it detaches `file_id`, sets `file_deleted_at`, deletes rows from `quickcopy.uploaded_files`, and removes the binary files from disk. Customer details (`customer_name`, `customer_phone`, specs, `total_cost`, `paid_at`) remain intact for earnings tracking.
+- **Weekly reset:** `checkAndRunWeeklyReset()` runs at the start of each new week (Monday 00:00 in `shop_timezone`, default `Asia/Kolkata`) to delete completed orders and files from previous weeks. Active (`pending`, `printing`, `ready`) orders are kept intact.
 
-```powershell
-# 1. Start PostgreSQL 17
-docker compose up -d postgres
+## Running Migrations Locally
 
-# 2. Apply schema migration (also runs automatically on server startup)
-npm.cmd run db:migrate
+```bash
+# Start PostgreSQL via Docker Compose
+docker compose up -d --wait postgres
 
-# 3. Start the app (API + Vite frontend)
-npm.cmd run dev
+# Apply schema migration
+npm run db:migrate
+
+# Inspect tables
+docker exec -it quickcopy-postgres psql -U quickcopy -d quickcopy
 ```
 
-## Useful Inspection Queries
-
-See [`queries/transactions_and_samples.sql`](queries/transactions_and_samples.sql) for read-only inspection queries (no fake INSERT data).
+See [`queries/transactions_and_samples.sql`](queries/transactions_and_samples.sql) for read-only inspection queries.
