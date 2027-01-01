@@ -9,6 +9,7 @@ import {
   resolveFilePageBreakdown,
   type FileColorMode,
   type FilePrintMode,
+  type FileSidesMode,
 } from './src/lib/pageRanges';
 import {
   calculateAuthoritativeOrderCost,
@@ -990,6 +991,8 @@ async function startServer(): Promise<void> {
         pageRange: string;
         colorMode: FileColorMode;
         colorPages: string;
+        sidesMode: FileSidesMode;
+        doubleSidedPages: string;
       }> = Array.isArray(body.files)
         ? body.files.map(
             (item: {
@@ -998,6 +1001,8 @@ async function startServer(): Promise<void> {
               pageRange?: unknown;
               colorMode?: unknown;
               colorPages?: unknown;
+              sidesMode?: unknown;
+              doubleSidedPages?: unknown;
             }) => ({
               fileId: typeof item?.fileId === 'string' ? item.fileId.trim() : '',
               printMode: item?.printMode === 'custom' ? 'custom' : 'all',
@@ -1009,6 +1014,14 @@ async function startServer(): Promise<void> {
                   ? item.colorMode
                   : color,
               colorPages: typeof item?.colorPages === 'string' ? item.colorPages.trim() : '',
+              sidesMode:
+                item?.sidesMode === 'single' ||
+                item?.sidesMode === 'double' ||
+                item?.sidesMode === 'mixed'
+                  ? item.sidesMode
+                  : sides,
+              doubleSidedPages:
+                typeof item?.doubleSidedPages === 'string' ? item.doubleSidedPages.trim() : '',
             })
           )
         : typeof body.fileId === 'string' && body.fileId.trim()
@@ -1019,6 +1032,8 @@ async function startServer(): Promise<void> {
                 pageRange: 'all',
                 colorMode: color,
                 colorPages: '',
+                sidesMode: sides,
+                doubleSidedPages: '',
               },
             ]
           : [];
@@ -1046,13 +1061,23 @@ async function startServer(): Promise<void> {
         pageRange: string;
         colorMode: FileColorMode;
         colorPages: string;
+        sidesMode: FileSidesMode;
+        doubleSidedPages: string;
         bwPageCount: number;
         colorPageCount: number;
+        bwSingleCount: number;
+        bwDoubleCount: number;
+        colorSingleCount: number;
+        colorDoubleCount: number;
       }> = [];
       let totalSizeBytes = 0;
       let totalPages = 0;
       let totalBwPages = 0;
       let totalColorPages = 0;
+      let totalBwSinglePages = 0;
+      let totalBwDoublePages = 0;
+      let totalColorSinglePages = 0;
+      let totalColorDoublePages = 0;
 
       for (const entry of rawFilesList) {
         const meta = entry.fileId ? await filesDb.findMetaById(entry.fileId) : null;
@@ -1096,6 +1121,8 @@ async function startServer(): Promise<void> {
           pageRange: entry.pageRange,
           colorMode: entry.colorMode,
           colorPagesSpec: entry.colorPages,
+          sidesMode: entry.sidesMode,
+          doubleSidedPagesSpec: entry.doubleSidedPages,
         });
         if (breakdown.error) {
           res.status(400).json({
@@ -1111,10 +1138,21 @@ async function startServer(): Promise<void> {
               ? 'color'
               : entry.colorMode;
 
+        const resolvedSidesMode: FileSidesMode =
+          entry.sidesMode === 'mixed' && breakdown.doubleSidedCount === 0
+            ? 'single'
+            : entry.sidesMode === 'mixed' && breakdown.singleSidedCount === 0
+              ? 'double'
+              : entry.sidesMode;
+
         totalSizeBytes += meta.sizeBytes;
         totalPages += breakdown.selectedCount;
         totalBwPages += breakdown.bwCount;
         totalColorPages += breakdown.colorCount;
+        totalBwSinglePages += breakdown.bwSingleCount;
+        totalBwDoublePages += breakdown.bwDoubleCount;
+        totalColorSinglePages += breakdown.colorSingleCount;
+        totalColorDoublePages += breakdown.colorDoubleCount;
         resolvedFiles.push({
           fileId: meta.id,
           originalName: meta.originalName,
@@ -1125,8 +1163,14 @@ async function startServer(): Promise<void> {
           pageRange: breakdown.normalizedPageRange,
           colorMode: resolvedColorMode,
           colorPages: breakdown.normalizedColorPages,
+          sidesMode: resolvedSidesMode,
+          doubleSidedPages: breakdown.normalizedDoubleSidedPages,
           bwPageCount: breakdown.bwCount,
           colorPageCount: breakdown.colorCount,
+          bwSingleCount: breakdown.bwSingleCount,
+          bwDoubleCount: breakdown.bwDoubleCount,
+          colorSingleCount: breakdown.colorSingleCount,
+          colorDoubleCount: breakdown.colorDoubleCount,
         });
       }
 
@@ -1149,14 +1193,26 @@ async function startServer(): Promise<void> {
 
       const derivedColor: PrintColor =
         totalColorPages > 0 && totalBwPages === 0 ? 'color' : color;
+      const totalDoublePages = totalBwDoublePages + totalColorDoublePages;
+      const totalSinglePages = totalBwSinglePages + totalColorSinglePages;
+      const derivedSides: PrintSides =
+        totalDoublePages > 0 && totalSinglePages === 0
+          ? 'double'
+          : totalSinglePages > 0 && totalDoublePages === 0
+            ? 'single'
+            : sides;
 
       const pricing = calculateAuthoritativeOrderCost(
         {
           pages: totalPages,
           bwPages: totalBwPages,
           colorPages: totalColorPages,
+          bwSinglePages: totalBwSinglePages,
+          bwDoublePages: totalBwDoublePages,
+          colorSinglePages: totalColorSinglePages,
+          colorDoublePages: totalColorDoublePages,
           color: derivedColor,
-          sides,
+          sides: derivedSides,
           paperSize,
           binding,
           copies,

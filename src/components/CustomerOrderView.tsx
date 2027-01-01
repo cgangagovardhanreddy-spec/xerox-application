@@ -4,6 +4,7 @@ import {
   resolveFilePageBreakdown,
   type FileColorMode,
   type FilePrintMode,
+  type FileSidesMode,
 } from '../lib/pageRanges';
 import { detectDocumentPages, formatFileSize } from '../lib/pdfPages';
 import {
@@ -45,6 +46,8 @@ interface UploadItem {
   pageRange: string;
   colorMode: FileColorMode;
   colorPages: string;
+  sidesMode: FileSidesMode;
+  doubleSidedPages: string;
   sourceLabel: string;
   isDetecting: boolean;
   isUploading: boolean;
@@ -64,6 +67,8 @@ interface SavedCustomerDraft {
     pageRange?: string;
     colorMode?: FileColorMode;
     colorPages?: string;
+    sidesMode?: FileSidesMode;
+    doubleSidedPages?: string;
     sourceLabel: string;
   }>;
   customerName: string;
@@ -142,6 +147,11 @@ export function CustomerOrderView({
           ? item.colorMode
           : 'bw',
       colorPages: item.colorPages ?? '',
+      sidesMode:
+        item.sidesMode === 'single' || item.sidesMode === 'mixed'
+          ? item.sidesMode
+          : 'double',
+      doubleSidedPages: item.doubleSidedPages ?? '',
       sourceLabel: item.sourceLabel || 'Uploaded',
       isDetecting: false,
       isUploading: false,
@@ -162,6 +172,7 @@ export function CustomerOrderView({
 
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showInvoicePreview, setShowInvoicePreview] = useState(false);
 
   const activeOrder = placedOrders[0] ?? null;
 
@@ -204,6 +215,8 @@ export function CustomerOrderView({
           pageRange: i.pageRange,
           colorMode: i.colorMode,
           colorPages: i.colorPages,
+          sidesMode: i.sidesMode,
+          doubleSidedPages: i.doubleSidedPages,
           sourceLabel: i.sourceLabel,
         })),
       customerName,
@@ -248,6 +261,8 @@ export function CustomerOrderView({
             pageRange: item.pageRange,
             colorMode: item.colorMode,
             colorPagesSpec: item.colorPages,
+            sidesMode: item.sidesMode,
+            doubleSidedPagesSpec: item.doubleSidedPages,
           }),
         ])
       ),
@@ -256,11 +271,24 @@ export function CustomerOrderView({
 
   const pageTotals = useMemo(() => {
     if (uploadItems.length === 0) {
-      return { totalSelected: 0, totalBw: 0, totalColor: 0, hasRangeError: false };
+      return {
+        totalSelected: 0,
+        totalBw: 0,
+        totalColor: 0,
+        totalBwSingle: 0,
+        totalBwDouble: 0,
+        totalColorSingle: 0,
+        totalColorDouble: 0,
+        hasRangeError: false,
+      };
     }
     let totalSelected = 0;
     let totalBw = 0;
     let totalColor = 0;
+    let totalBwSingle = 0;
+    let totalBwDouble = 0;
+    let totalColorSingle = 0;
+    let totalColorDouble = 0;
     let hasRangeError = false;
     for (const item of uploadItems) {
       const bd = itemBreakdowns.get(item.localId);
@@ -271,8 +299,21 @@ export function CustomerOrderView({
       totalSelected += bd.selectedCount;
       totalBw += bd.bwCount;
       totalColor += bd.colorCount;
+      totalBwSingle += bd.bwSingleCount;
+      totalBwDouble += bd.bwDoubleCount;
+      totalColorSingle += bd.colorSingleCount;
+      totalColorDouble += bd.colorDoubleCount;
     }
-    return { totalSelected, totalBw, totalColor, hasRangeError };
+    return {
+      totalSelected,
+      totalBw,
+      totalColor,
+      totalBwSingle,
+      totalBwDouble,
+      totalColorSingle,
+      totalColorDouble,
+      hasRangeError,
+    };
   }, [uploadItems, itemBreakdowns]);
 
   const totalPages = pageTotals.totalSelected || 1;
@@ -291,28 +332,58 @@ export function CustomerOrderView({
   }, [uploadItems]);
 
   const cost = useMemo(() => {
-    const bwRate = sides === 'single' ? rateCard.bwSingle : rateCard.bwDouble;
-    const colorRate = sides === 'single' ? rateCard.colorSingle : rateCard.colorDouble;
     const multiplier = rateCard.paperMultipliers.A4 ?? 1;
     const safeCopies = Math.max(1, Math.floor(copies || 1));
+
+    const bwSingleCost = roundCurrency(
+      pageTotals.totalBwSingle * rateCard.bwSingle * multiplier * safeCopies
+    );
+    const bwDoubleCost = roundCurrency(
+      pageTotals.totalBwDouble * rateCard.bwDouble * multiplier * safeCopies
+    );
+    const colorSingleCost = roundCurrency(
+      pageTotals.totalColorSingle * rateCard.colorSingle * multiplier * safeCopies
+    );
+    const colorDoubleCost = roundCurrency(
+      pageTotals.totalColorDouble * rateCard.colorDouble * multiplier * safeCopies
+    );
 
     const printCost =
       uploadItems.length === 0
         ? roundCurrency(
-            (color === 'bw' ? bwRate : colorRate) * multiplier * safeCopies
-          )
-        : roundCurrency(
-            (pageTotals.totalBw * bwRate + pageTotals.totalColor * colorRate) *
+            (color === 'bw'
+              ? sides === 'single'
+                ? rateCard.bwSingle
+                : rateCard.bwDouble
+              : sides === 'single'
+                ? rateCard.colorSingle
+                : rateCard.colorDouble) *
               multiplier *
               safeCopies
-          );
+          )
+        : roundCurrency(bwSingleCost + bwDoubleCost + colorSingleCost + colorDoubleCost);
     const bindingCost = roundCurrency((rateCard.binding[binding] ?? 0) * safeCopies);
     return {
+      bwSingleCost,
+      bwDoubleCost,
+      colorSingleCost,
+      colorDoubleCost,
       printCost,
       bindingCost,
       totalCost: roundCurrency(printCost + bindingCost),
     };
-  }, [uploadItems.length, pageTotals.totalBw, pageTotals.totalColor, color, sides, binding, copies, rateCard]);
+  }, [
+    uploadItems.length,
+    pageTotals.totalBwSingle,
+    pageTotals.totalBwDouble,
+    pageTotals.totalColorSingle,
+    pageTotals.totalColorDouble,
+    color,
+    sides,
+    binding,
+    copies,
+    rateCard,
+  ]);
 
   const uploadSingleItem = async (localId: string, file: File) => {
     void detectDocumentPages(file)
@@ -448,6 +519,8 @@ export function CustomerOrderView({
       pageRange: '',
       colorMode: color,
       colorPages: '',
+      sidesMode: sides,
+      doubleSidedPages: '',
       sourceLabel: 'Detecting pages...',
       isDetecting: true,
       isUploading: true,
@@ -571,8 +644,14 @@ export function CustomerOrderView({
             pageRange: bd?.normalizedPageRange || 'all',
             colorMode: i.colorMode,
             colorPages: bd?.normalizedColorPages || '',
+            sidesMode: i.sidesMode,
+            doubleSidedPages: bd?.normalizedDoubleSidedPages || '',
             bwPageCount: bd?.bwCount ?? i.pages,
             colorPageCount: bd?.colorCount ?? 0,
+            bwSingleCount: bd?.bwSingleCount ?? 0,
+            bwDoubleCount: bd?.bwDoubleCount ?? 0,
+            colorSingleCount: bd?.colorSingleCount ?? 0,
+            colorDoubleCount: bd?.colorDoubleCount ?? 0,
             sortOrder: idx,
           };
         }),
@@ -610,7 +689,7 @@ export function CustomerOrderView({
   const colorSingleLabel = formatINR(rateCard.colorSingle);
   const colorDoubleLabel = formatINR(rateCard.colorDouble, rateCard.colorDouble % 1 !== 0);
 
-  // Frozen Live Order Tracking Screen (stays locked across refresh until Paid at Counter)
+  // Frozen Live Order Tracking & Counter Invoice Screen (stays locked across refresh until Paid at Counter)
   if (activeOrder) {
     const isPaid = activeOrder.status === 'completed';
     const orderIdx = ['pending', 'printing', 'ready', 'completed'].indexOf(
@@ -630,6 +709,88 @@ export function CustomerOrderView({
               sortOrder: 0,
             },
           ];
+
+    const invoiceId =
+      activeOrder.invoiceId ||
+      `INV-${activeOrder.token.replace(/[^A-Z0-9-]/gi, '').toUpperCase()}`;
+    const orderCopies = Math.max(1, activeOrder.copies || 1);
+    const paperMultiplier = rateCard.paperMultipliers[activeOrder.paperSize] ?? 1;
+
+    // Derive exact B&W/Color × Single/Double counts across all files (with safe fallback for legacy orders)
+    let invBwSingle = 0;
+    let invBwDouble = 0;
+    let invColorSingle = 0;
+    let invColorDouble = 0;
+    let hasPerFileSides = false;
+
+    for (const f of orderFiles) {
+      const fBwS = (f as { bwSingleCount?: number }).bwSingleCount ?? 0;
+      const fBwD = (f as { bwDoubleCount?: number }).bwDoubleCount ?? 0;
+      const fColS = (f as { colorSingleCount?: number }).colorSingleCount ?? 0;
+      const fColD = (f as { colorDoubleCount?: number }).colorDoubleCount ?? 0;
+      if (fBwS + fBwD + fColS + fColD > 0) {
+        hasPerFileSides = true;
+        invBwSingle += fBwS;
+        invBwDouble += fBwD;
+        invColorSingle += fColS;
+        invColorDouble += fColD;
+      } else {
+        const fBw = (f as { bwPageCount?: number }).bwPageCount ?? 0;
+        const fCol = (f as { colorPageCount?: number }).colorPageCount ?? 0;
+        const isDouble = activeOrder.sides === 'double';
+        if (fBw + fCol > 0) {
+          if (isDouble) {
+            invBwDouble += fBw;
+            invColorDouble += fCol;
+          } else {
+            invBwSingle += fBw;
+            invColorSingle += fCol;
+          }
+        }
+      }
+    }
+
+    if (
+      !hasPerFileSides &&
+      invBwSingle + invBwDouble + invColorSingle + invColorDouble === 0
+    ) {
+      if (activeOrder.color === 'color') {
+        if (activeOrder.sides === 'double') invColorDouble = activeOrder.pages;
+        else invColorSingle = activeOrder.pages;
+      } else {
+        if (activeOrder.sides === 'double') invBwDouble = activeOrder.pages;
+        else invBwSingle = activeOrder.pages;
+      }
+    }
+
+    const invTotalBw = invBwSingle + invBwDouble;
+    const invTotalColor = invColorSingle + invColorDouble;
+    const invRows = [
+      {
+        label: 'B&W Single-Sided',
+        pages: invBwSingle,
+        rate: rateCard.bwSingle * paperMultiplier,
+        amount: roundCurrency(invBwSingle * rateCard.bwSingle * paperMultiplier * orderCopies),
+      },
+      {
+        label: 'B&W Double-Sided',
+        pages: invBwDouble,
+        rate: rateCard.bwDouble * paperMultiplier,
+        amount: roundCurrency(invBwDouble * rateCard.bwDouble * paperMultiplier * orderCopies),
+      },
+      {
+        label: 'Color Single-Sided',
+        pages: invColorSingle,
+        rate: rateCard.colorSingle * paperMultiplier,
+        amount: roundCurrency(invColorSingle * rateCard.colorSingle * paperMultiplier * orderCopies),
+      },
+      {
+        label: 'Color Double-Sided',
+        pages: invColorDouble,
+        rate: rateCard.colorDouble * paperMultiplier,
+        amount: roundCurrency(invColorDouble * rateCard.colorDouble * paperMultiplier * orderCopies),
+      },
+    ].filter((row) => row.pages > 0);
 
     return (
       <div className="min-h-screen max-w-md mx-auto bg-light-surface flex flex-col border-x border-light-outline-variant/40">
@@ -744,54 +905,130 @@ export function CustomerOrderView({
               </ul>
             </div>
 
-            <dl className="pt-gutter-sm border-t border-light-outline-variant flex flex-col gap-gutter-xs font-body text-body-md">
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <dt className="text-light-on-surface-variant">Customer</dt>
-                <dd className="text-light-on-surface font-semibold text-right">
-                  {activeOrder.customerName}
-                </dd>
+            {/* Official Counter Bill / Invoice Card */}
+            <section
+              aria-label="Counter Invoice"
+              className="rounded border border-light-outline bg-light-surface-container-low p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div className="flex items-start justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-xs">
+                <div>
+                  <span className="inline-flex items-center gap-1 font-body text-[11px] font-semibold uppercase tracking-wide text-light-primary">
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                      receipt_long
+                    </span>
+                    Counter Invoice
+                  </span>
+                  <h2 className="font-headline text-title-md text-light-on-surface mt-0.5">
+                    {shop.shopName}
+                  </h2>
+                </div>
+                <div className="text-right">
+                  <span className="block font-body text-[10px] uppercase tracking-wide text-light-on-surface-variant">
+                    Invoice ID
+                  </span>
+                  <span className="font-mono text-[12px] font-bold text-light-on-surface tabular-nums">
+                    {invoiceId}
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <dt className="text-light-on-surface-variant">Phone</dt>
-                <dd className="font-mono text-mono-sm text-light-on-surface tabular-nums">
-                  {activeOrder.customerPhone}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <dt className="text-light-on-surface-variant">Specs</dt>
-                <dd className="text-light-on-surface text-right">
-                  {activeOrder.pages}p total · {activeOrder.color === 'bw' ? 'B&W' : 'Color'}{' '}
-                  {activeOrder.sides === 'double' ? 'Double' : 'Single'} · {activeOrder.copies}x
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-gutter-sm">
-                <dt className="text-light-on-surface-variant">Binding</dt>
-                <dd className="text-light-on-surface text-right">{bindingMeta.name}</dd>
-              </div>
-              {activeOrder.neededBy && (
+
+              <dl className="flex flex-col gap-1 font-body text-[13px]">
                 <div className="flex items-center justify-between gap-gutter-sm">
-                  <dt className="text-light-on-surface-variant">Print Before</dt>
-                  <dd className="font-mono text-mono-sm text-light-primary text-right">
-                    {new Date(activeOrder.neededBy).toLocaleString('en-IN', {
-                      weekday: 'short',
+                  <dt className="text-light-on-surface-variant">Customer Name</dt>
+                  <dd className="text-light-on-surface font-semibold text-right">
+                    {activeOrder.customerName}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <dt className="text-light-on-surface-variant">Phone Number</dt>
+                  <dd className="font-mono text-[12px] text-light-on-surface tabular-nums">
+                    {activeOrder.customerPhone}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <dt className="text-light-on-surface-variant">Date &amp; Time</dt>
+                  <dd className="font-mono text-[11px] text-light-on-surface-variant text-right">
+                    {new Date(activeOrder.createdAt).toLocaleString('en-IN', {
                       day: 'numeric',
                       month: 'short',
+                      year: 'numeric',
                       hour: 'numeric',
                       minute: '2-digit',
                       hour12: true,
                     })}
                   </dd>
                 </div>
-              )}
-              <div className="pt-gutter-xs mt-gutter-xs border-t border-light-outline-variant flex items-center justify-between gap-gutter-sm">
-                <dt className="font-headline text-title-md text-light-on-surface">
-                  {isPaid ? 'Total Paid' : 'Pay at Counter'}
-                </dt>
-                <dd className={`font-mono text-mono-lg tabular-nums ${isPaid ? 'text-success' : 'text-light-primary'}`}>
-                  {formatINR(activeOrder.totalCost, true)}
-                </dd>
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <dt className="text-light-on-surface-variant">Page Counts</dt>
+                  <dd className="font-mono text-[12px] text-light-on-surface tabular-nums text-right">
+                    B&amp;W: {invTotalBw}p · Color: {invTotalColor}p · {orderCopies}x
+                  </dd>
+                </div>
+                {activeOrder.neededBy && (
+                  <div className="flex items-center justify-between gap-gutter-sm">
+                    <dt className="text-light-on-surface-variant">Print Before</dt>
+                    <dd className="font-mono text-[11px] text-light-primary text-right">
+                      {new Date(activeOrder.neededBy).toLocaleString('en-IN', {
+                        weekday: 'short',
+                        day: 'numeric',
+                        month: 'short',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                        hour12: true,
+                      })}
+                    </dd>
+                  </div>
+                )}
+              </dl>
+
+              {/* Itemized Billing Table */}
+              <div className="pt-gutter-xs border-t border-dashed border-light-outline-variant flex flex-col gap-1 font-body text-[12px]">
+                {invRows.map((row) => (
+                  <div key={row.label} className="flex items-center justify-between gap-gutter-xs">
+                    <span className="text-light-on-surface-variant">
+                      {row.label} ({row.pages}p × {formatINR(row.rate, row.rate % 1 !== 0)}
+                      {orderCopies > 1 ? ` × ${orderCopies}` : ''})
+                    </span>
+                    <span className="font-mono text-light-on-surface tabular-nums">
+                      {formatINR(row.amount, true)}
+                    </span>
+                  </div>
+                ))}
+                {activeOrder.bindingCost > 0 && (
+                  <div className="flex items-center justify-between gap-gutter-xs">
+                    <span className="text-light-on-surface-variant">
+                      {bindingMeta.name} ({orderCopies}x)
+                    </span>
+                    <span className="font-mono text-light-on-surface tabular-nums">
+                      {formatINR(activeOrder.bindingCost, true)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-gutter-xs pt-1.5 mt-1 border-t border-light-outline-variant">
+                  <span className="font-headline text-title-md text-light-on-surface">
+                    {isPaid ? 'Total Paid to Owner' : 'Pay at Counter (Owner)'}
+                  </span>
+                  <span
+                    className={`font-mono text-mono-lg font-bold tabular-nums ${
+                      isPaid ? 'text-success' : 'text-light-primary'
+                    }`}
+                  >
+                    {formatINR(activeOrder.totalCost, true)}
+                  </span>
+                </div>
               </div>
-            </dl>
+
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="print:hidden w-full inline-flex items-center justify-center gap-1.5 min-h-[40px] px-gutter-md py-1.5 rounded-sm bg-light-surface-container-lowest border border-light-outline text-light-on-surface font-body text-label-sm font-semibold hover:bg-light-surface-container transition-colors duration-100"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  print
+                </span>
+                <span>Print / Save Invoice</span>
+              </button>
+            </section>
 
             {isPaid ? (
               <div className="flex flex-col gap-gutter-sm pt-gutter-xs">
@@ -1126,6 +1363,56 @@ export function CustomerOrderView({
                             )}
                           </div>
 
+                          {/* Single-Sided vs Double-Sided split per PDF */}
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center justify-between gap-gutter-xs">
+                              <span className="font-body text-[11px] text-light-on-surface-variant">
+                                Sides Option
+                              </span>
+                              <div className="inline-flex rounded-sm border border-light-outline-variant bg-white overflow-hidden">
+                                {(
+                                  [
+                                    { id: 'single', label: 'Single' },
+                                    { id: 'double', label: 'Double' },
+                                    { id: 'mixed', label: 'Split' },
+                                  ] as const
+                                ).map((opt) => (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() =>
+                                      updateUploadItem(item.localId, {
+                                        sidesMode: opt.id,
+                                        ...(opt.id !== 'mixed' ? { doubleSidedPages: '' } : {}),
+                                      })
+                                    }
+                                    className={`px-2 py-0.5 font-body text-[11px] font-semibold transition-colors ${
+                                      item.sidesMode === opt.id
+                                        ? 'bg-light-primary text-light-on-primary'
+                                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                                    }`}
+                                  >
+                                    {opt.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {item.sidesMode === 'mixed' && (
+                              <input
+                                type="text"
+                                value={item.doubleSidedPages}
+                                onChange={(e) =>
+                                  updateUploadItem(item.localId, {
+                                    doubleSidedPages: e.target.value,
+                                  })
+                                }
+                                placeholder="Double-sided pages (e.g., 1-4, 7) — rest single"
+                                className="w-full px-2 py-1 rounded-sm bg-white border border-light-outline font-mono text-[12px] text-light-on-surface focus:outline-none focus:border-light-primary"
+                              />
+                            )}
+                          </div>
+
                           {/* Live breakdown or validation error */}
                           {bd?.error ? (
                             <p role="alert" className="text-[11px] text-light-error font-semibold">
@@ -1140,6 +1427,12 @@ export function CustomerOrderView({
                                 : bd.colorCount > 0
                                   ? `All Color (${bd.colorCount}p)`
                                   : `All B&W (${bd.bwCount}p)`}
+                              {' · '}
+                              {bd.doubleSidedCount > 0 && bd.singleSidedCount > 0
+                                ? `Double: ${bd.normalizedDoubleSidedPages} (${bd.doubleSidedCount}p) · Single: ${bd.singleSidedCount}p`
+                                : bd.doubleSidedCount > 0
+                                  ? `Double (${bd.doubleSidedCount}p)`
+                                  : `Single (${bd.singleSidedCount}p)`}
                             </p>
                           ) : null}
                         </div>
@@ -1445,6 +1738,142 @@ export function CustomerOrderView({
           </label>
         </section>
 
+        {/* Section 5: Counter Bill / Invoice Preview */}
+        <section aria-labelledby="invoice-heading" className="flex flex-col gap-gutter-sm">
+          <div className="flex items-center justify-between gap-gutter-sm">
+            <h2 id="invoice-heading" className="font-headline text-headline-md text-light-on-surface">
+              5. Bill / Invoice Summary
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowInvoicePreview((v) => !v)}
+              className="inline-flex items-center gap-1 px-gutter-sm py-1.5 rounded-sm bg-light-surface-container-lowest border border-light-primary text-light-primary font-body text-label-sm font-semibold hover:bg-light-surface-container-low transition-colors duration-100"
+            >
+              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                receipt_long
+              </span>
+              <span>{showInvoicePreview ? 'Hide Bill' : 'Generate Bill / Invoice'}</span>
+            </button>
+          </div>
+
+          {showInvoicePreview && (
+            <div className="rounded border border-light-outline bg-light-surface-container-lowest p-gutter-md flex flex-col gap-gutter-sm">
+              <div className="flex items-start justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-xs">
+                <div>
+                  <span className="block font-body text-[10px] uppercase tracking-wide text-light-primary font-semibold">
+                    Provisional Counter Bill
+                  </span>
+                  <h3 className="font-headline text-title-md text-light-on-surface">
+                    {shop.shopName}
+                  </h3>
+                </div>
+                <div className="text-right">
+                  <span className="block font-body text-[10px] uppercase tracking-wide text-light-on-surface-variant">
+                    Invoice ID
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-light-on-surface-variant">
+                    Assigned on Submit
+                  </span>
+                </div>
+              </div>
+
+              <dl className="flex flex-col gap-1 font-body text-[13px]">
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <dt className="text-light-on-surface-variant">Customer Name</dt>
+                  <dd className="text-light-on-surface font-semibold text-right">
+                    {customerName.trim() || '—'}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <dt className="text-light-on-surface-variant">Phone Number</dt>
+                  <dd className="font-mono text-[12px] text-light-on-surface tabular-nums">
+                    {customerPhone.trim() || '—'}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <dt className="text-light-on-surface-variant">Total Page Count</dt>
+                  <dd className="font-mono text-[12px] text-light-on-surface tabular-nums">
+                    B&amp;W: {pageTotals.totalBw}p · Color: {pageTotals.totalColor}p · {copies}x
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="pt-gutter-xs border-t border-dashed border-light-outline-variant flex flex-col gap-1 font-body text-[12px]">
+                {pageTotals.totalBwSingle > 0 && (
+                  <div className="flex items-center justify-between gap-gutter-xs">
+                    <span className="text-light-on-surface-variant">
+                      B&amp;W Single-Sided ({pageTotals.totalBwSingle}p × {bwSingleLabel}
+                      {copies > 1 ? ` × ${copies}` : ''})
+                    </span>
+                    <span className="font-mono text-light-on-surface tabular-nums">
+                      {formatINR(cost.bwSingleCost, true)}
+                    </span>
+                  </div>
+                )}
+                {pageTotals.totalBwDouble > 0 && (
+                  <div className="flex items-center justify-between gap-gutter-xs">
+                    <span className="text-light-on-surface-variant">
+                      B&amp;W Double-Sided ({pageTotals.totalBwDouble}p × {bwDoubleLabel}
+                      {copies > 1 ? ` × ${copies}` : ''})
+                    </span>
+                    <span className="font-mono text-light-on-surface tabular-nums">
+                      {formatINR(cost.bwDoubleCost, true)}
+                    </span>
+                  </div>
+                )}
+                {pageTotals.totalColorSingle > 0 && (
+                  <div className="flex items-center justify-between gap-gutter-xs">
+                    <span className="text-light-on-surface-variant">
+                      Color Single-Sided ({pageTotals.totalColorSingle}p × {colorSingleLabel}
+                      {copies > 1 ? ` × ${copies}` : ''})
+                    </span>
+                    <span className="font-mono text-light-on-surface tabular-nums">
+                      {formatINR(cost.colorSingleCost, true)}
+                    </span>
+                  </div>
+                )}
+                {pageTotals.totalColorDouble > 0 && (
+                  <div className="flex items-center justify-between gap-gutter-xs">
+                    <span className="text-light-on-surface-variant">
+                      Color Double-Sided ({pageTotals.totalColorDouble}p × {colorDoubleLabel}
+                      {copies > 1 ? ` × ${copies}` : ''})
+                    </span>
+                    <span className="font-mono text-light-on-surface tabular-nums">
+                      {formatINR(cost.colorDoubleCost, true)}
+                    </span>
+                  </div>
+                )}
+                {cost.bindingCost > 0 && (
+                  <div className="flex items-center justify-between gap-gutter-xs">
+                    <span className="text-light-on-surface-variant">
+                      {BINDING_META[binding].name} ({copies}x)
+                    </span>
+                    <span className="font-mono text-light-on-surface tabular-nums">
+                      {formatINR(cost.bindingCost, true)}
+                    </span>
+                  </div>
+                )}
+                {uploadItems.length === 0 && (
+                  <p className="text-[11px] text-light-on-surface-variant">
+                    Upload your PDF(s) above to calculate your exact B&amp;W and Color bill.
+                  </p>
+                )}
+                <div className="flex items-center justify-between gap-gutter-xs pt-1.5 mt-1 border-t border-light-outline-variant">
+                  <span className="font-headline text-title-md text-light-on-surface">
+                    Pay at Counter (Owner)
+                  </span>
+                  <span className="font-mono text-mono-lg font-bold text-light-primary tabular-nums">
+                    {formatINR(cost.totalCost, true)}
+                  </span>
+                </div>
+              </div>
+              <p className="text-[11px] text-light-on-surface-variant">
+                Click <strong>Generate Order Token</strong> below to lock your official Invoice ID and send your job to the shop counter.
+              </p>
+            </div>
+          )}
+        </section>
+
         {formError && (
           <div
             role="alert"
@@ -1464,7 +1893,7 @@ export function CustomerOrderView({
         <div className="grid grid-cols-3 gap-gutter-xs text-left">
           <div>
             <span className="block font-body text-label-sm text-light-on-surface-variant">
-              Printing
+              Printing {uploadItems.length > 0 ? `(${pageTotals.totalBw}B/${pageTotals.totalColor}C)` : ''}
             </span>
             <span className="font-mono text-mono-md text-light-on-surface tabular-nums">
               {formatINR(cost.printCost, true)}

@@ -1,5 +1,6 @@
 export type FilePrintMode = 'all' | 'custom';
 export type FileColorMode = 'bw' | 'color' | 'mixed';
+export type FileSidesMode = 'single' | 'double' | 'mixed';
 
 export interface ParsedPageRange {
   pages: number[];
@@ -129,11 +130,45 @@ export interface FilePageBreakdown {
   normalizedColorPages: string;
   bwPages: number[];
   bwCount: number;
+  doubleSidedPages: number[];
+  doubleSidedCount: number;
+  normalizedDoubleSidedPages: string;
+  singleSidedPages: number[];
+  singleSidedCount: number;
+  bwSingleCount: number;
+  bwDoubleCount: number;
+  colorSingleCount: number;
+  colorDoubleCount: number;
   error?: string;
 }
 
+function emptyBreakdown(
+  overrides: Partial<FilePageBreakdown> = {}
+): FilePageBreakdown {
+  return {
+    selectedPages: [],
+    selectedCount: 0,
+    normalizedPageRange: '',
+    colorPages: [],
+    colorCount: 0,
+    normalizedColorPages: '',
+    bwPages: [],
+    bwCount: 0,
+    doubleSidedPages: [],
+    doubleSidedCount: 0,
+    normalizedDoubleSidedPages: '',
+    singleSidedPages: [],
+    singleSidedCount: 0,
+    bwSingleCount: 0,
+    bwDoubleCount: 0,
+    colorSingleCount: 0,
+    colorDoubleCount: 0,
+    ...overrides,
+  };
+}
+
 /**
- * Computes exact selected, color, and B&W page counts for a single PDF.
+ * Computes exact selected, color/B&W, and single/double-sided page counts for a single PDF.
  */
 export function resolveFilePageBreakdown(params: {
   totalPages: number;
@@ -141,6 +176,8 @@ export function resolveFilePageBreakdown(params: {
   pageRange: string;
   colorMode: FileColorMode;
   colorPagesSpec: string;
+  sidesMode?: FileSidesMode;
+  doubleSidedPagesSpec?: string;
 }): FilePageBreakdown {
   const safeTotal = Math.max(1, Math.floor(params.totalPages || 1));
   const selected =
@@ -149,79 +186,95 @@ export function resolveFilePageBreakdown(params: {
       : parsePageRange(params.pageRange, safeTotal);
 
   if (selected.error) {
-    return {
-      selectedPages: [],
-      selectedCount: 0,
-      normalizedPageRange: '',
-      colorPages: [],
-      colorCount: 0,
-      normalizedColorPages: '',
-      bwPages: [],
-      bwCount: 0,
-      error: selected.error,
-    };
-  }
-
-  if (params.colorMode === 'bw') {
-    return {
-      selectedPages: selected.pages,
-      selectedCount: selected.count,
-      normalizedPageRange: selected.normalized,
-      colorPages: [],
-      colorCount: 0,
-      normalizedColorPages: '',
-      bwPages: selected.pages,
-      bwCount: selected.count,
-    };
-  }
-
-  if (params.colorMode === 'color') {
-    return {
-      selectedPages: selected.pages,
-      selectedCount: selected.count,
-      normalizedPageRange: selected.normalized,
-      colorPages: selected.pages,
-      colorCount: selected.count,
-      normalizedColorPages: selected.normalized,
-      bwPages: [],
-      bwCount: 0,
-    };
-  }
-
-  // Mixed: customer specifies which pages should be printed in color; the rest are B&W
-  const colorSpec = params.colorPagesSpec.trim();
-  if (!colorSpec) {
-    return {
-      selectedPages: selected.pages,
-      selectedCount: selected.count,
-      normalizedPageRange: selected.normalized,
-      colorPages: [],
-      colorCount: 0,
-      normalizedColorPages: '',
-      bwPages: selected.pages,
-      bwCount: selected.count,
-    };
-  }
-
-  const parsedColor = parsePageRange(colorSpec, safeTotal);
-  if (parsedColor.error) {
-    return {
-      selectedPages: selected.pages,
-      selectedCount: selected.count,
-      normalizedPageRange: selected.normalized,
-      colorPages: [],
-      colorCount: 0,
-      normalizedColorPages: '',
-      bwPages: [],
-      bwCount: 0,
-      error: `Color pages: ${parsedColor.error}`,
-    };
+    return emptyBreakdown({ error: selected.error });
   }
 
   const selectedSet = new Set(selected.pages);
-  const colorPages = parsedColor.pages.filter((p) => selectedSet.has(p));
+
+  // 1. Color vs B&W split across selected pages
+  let colorPages: number[] = [];
+  let bwPages: number[] = [];
+  let normalizedColorPages = '';
+
+  if (params.colorMode === 'bw') {
+    bwPages = selected.pages;
+  } else if (params.colorMode === 'color') {
+    colorPages = selected.pages;
+    normalizedColorPages = selected.normalized;
+  } else {
+    const colorSpec = params.colorPagesSpec.trim();
+    if (!colorSpec) {
+      bwPages = selected.pages;
+    } else {
+      const parsedColor = parsePageRange(colorSpec, safeTotal);
+      if (parsedColor.error) {
+        return emptyBreakdown({
+          selectedPages: selected.pages,
+          selectedCount: selected.count,
+          normalizedPageRange: selected.normalized,
+          error: `Color pages: ${parsedColor.error}`,
+        });
+      }
+      colorPages = parsedColor.pages.filter((p) => selectedSet.has(p));
+      const colorSet = new Set(colorPages);
+      bwPages = selected.pages.filter((p) => !colorSet.has(p));
+      normalizedColorPages = formatPageNumbersCompact(colorPages);
+    }
+  }
+
+  // 2. Double-sided vs Single-sided split across selected pages
+  const sidesMode: FileSidesMode = params.sidesMode ?? 'double';
+  let doubleSidedPages: number[] = [];
+  let singleSidedPages: number[] = [];
+  let normalizedDoubleSidedPages = '';
+
+  if (sidesMode === 'single') {
+    singleSidedPages = selected.pages;
+  } else if (sidesMode === 'double') {
+    doubleSidedPages = selected.pages;
+    normalizedDoubleSidedPages = selected.normalized;
+  } else {
+    const doubleSpec = (params.doubleSidedPagesSpec ?? '').trim();
+    if (!doubleSpec) {
+      singleSidedPages = selected.pages;
+    } else {
+      const parsedDouble = parsePageRange(doubleSpec, safeTotal);
+      if (parsedDouble.error) {
+        return emptyBreakdown({
+          selectedPages: selected.pages,
+          selectedCount: selected.count,
+          normalizedPageRange: selected.normalized,
+          colorPages,
+          colorCount: colorPages.length,
+          normalizedColorPages,
+          bwPages,
+          bwCount: bwPages.length,
+          error: `Double-sided pages: ${parsedDouble.error}`,
+        });
+      }
+      doubleSidedPages = parsedDouble.pages.filter((p) => selectedSet.has(p));
+      const doubleSet = new Set(doubleSidedPages);
+      singleSidedPages = selected.pages.filter((p) => !doubleSet.has(p));
+      normalizedDoubleSidedPages = formatPageNumbersCompact(doubleSidedPages);
+    }
+  }
+
+  // 3. Cross-tabulate 4 pricing buckets: B&W Single/Double, Color Single/Double
   const colorSet = new Set(colorPages);
-  const bwPages = selected.pages.filter((p) => !colorSet.has(p));
+  const doubleSet = new Set(doubleSidedPages);
+  let bwSingleCount = 0;
+  let bwDoubleCount = 0;
+  let colorSingleCount = 0;
+  let colorDoubleCount = 0;
+
+  for (const page of selected.pages) {
+    const isColor = colorSet.has(page);
+    const isDouble = doubleSet.has(page);
+    if (isColor && isDouble) colorDoubleCount += 1;
+    else if (isColor) colorSingleCount += 1;
+    else if (isDouble) bwDoubleCount += 1;
+    else bwSingleCount += 1;
+  }
 
   return {
     selectedPages: selected.pages,
@@ -229,8 +282,17 @@ export function resolveFilePageBreakdown(params: {
     normalizedPageRange: selected.normalized,
     colorPages,
     colorCount: colorPages.length,
-    normalizedColorPages: formatPageNumbersCompact(colorPages),
+    normalizedColorPages,
     bwPages,
     bwCount: bwPages.length,
+    doubleSidedPages,
+    doubleSidedCount: doubleSidedPages.length,
+    normalizedDoubleSidedPages,
+    singleSidedPages,
+    singleSidedCount: singleSidedPages.length,
+    bwSingleCount,
+    bwDoubleCount,
+    colorSingleCount,
+    colorDoubleCount,
   };
 }

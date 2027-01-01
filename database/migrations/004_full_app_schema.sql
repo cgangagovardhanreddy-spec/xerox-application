@@ -169,6 +169,9 @@ CREATE TABLE IF NOT EXISTS quickcopy.orders (
 ALTER TABLE quickcopy.orders
   ADD COLUMN IF NOT EXISTS file_deleted_at TIMESTAMPTZ NULL;
 
+ALTER TABLE quickcopy.orders
+  ADD COLUMN IF NOT EXISTS invoice_id VARCHAR(48) NOT NULL DEFAULT '';
+
 -- Expand total pages check cleanly for multi-PDF orders (up to 9 files)
 ALTER TABLE quickcopy.orders
   DROP CONSTRAINT IF EXISTS orders_pages_check;
@@ -211,6 +214,18 @@ ALTER TABLE quickcopy.order_files
   ADD COLUMN IF NOT EXISTS bw_page_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE quickcopy.order_files
   ADD COLUMN IF NOT EXISTS color_page_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS sides_mode VARCHAR(16) NOT NULL DEFAULT 'double';
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS double_sided_pages VARCHAR(120) NOT NULL DEFAULT '';
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS bw_single_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS bw_double_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS color_single_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE quickcopy.order_files
+  ADD COLUMN IF NOT EXISTS color_double_count INTEGER NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_quickcopy_order_files_order_id
   ON quickcopy.order_files (order_id, sort_order ASC);

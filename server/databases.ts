@@ -55,6 +55,7 @@ export interface ShopDatabaseState {
 
 export type FilePrintMode = 'all' | 'custom';
 export type FileColorMode = 'bw' | 'color' | 'mixed';
+export type FileSidesMode = 'single' | 'double' | 'mixed';
 
 export interface OrderFileItem {
   id: string;
@@ -68,8 +69,14 @@ export interface OrderFileItem {
   pageRange?: string;
   colorMode?: FileColorMode;
   colorPages?: string;
+  sidesMode?: FileSidesMode;
+  doubleSidedPages?: string;
   bwPageCount?: number;
   colorPageCount?: number;
+  bwSingleCount?: number;
+  bwDoubleCount?: number;
+  colorSingleCount?: number;
+  colorDoubleCount?: number;
   sortOrder: number;
   fileDeletedAt?: string;
 }
@@ -78,6 +85,7 @@ export interface PrintOrder {
   id: string;
   shopId?: string;
   token: string;
+  invoiceId?: string;
   customerName: string;
   customerPhone: string;
   fileName: string;
@@ -145,8 +153,14 @@ export interface CreateOrderFileInput {
   pageRange: string;
   colorMode: FileColorMode;
   colorPages: string;
+  sidesMode: FileSidesMode;
+  doubleSidedPages: string;
   bwPageCount: number;
   colorPageCount: number;
+  bwSingleCount: number;
+  bwDoubleCount: number;
+  colorSingleCount: number;
+  colorDoubleCount: number;
 }
 
 export interface CreateOrderInput {
@@ -438,11 +452,25 @@ function mapStoredShopRow(row: Record<string, unknown>): StoredShop {
   };
 }
 
+function formatFallbackInvoiceId(token: string, businessDate?: unknown): string {
+  const cleanToken = String(token || '').replace(/[^A-Z0-9-]/gi, '').toUpperCase();
+  const datePart =
+    businessDate instanceof Date
+      ? businessDate.toISOString().slice(0, 10).replace(/-/g, '')
+      : typeof businessDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(businessDate)
+        ? businessDate.slice(0, 10).replace(/-/g, '')
+        : '';
+  return datePart ? `INV-${datePart}-${cleanToken}` : `INV-${cleanToken}`;
+}
+
 function mapOrderRow(row: Record<string, unknown>): PrintOrder {
+  const token = String(row.token);
+  const storedInvoiceId = row.invoice_id ? String(row.invoice_id).trim() : '';
   return {
     id: String(row.id),
     shopId: row.shop_id ? String(row.shop_id) : undefined,
-    token: String(row.token),
+    token,
+    invoiceId: storedInvoiceId || formatFallbackInvoiceId(token, row.business_date),
     customerName: String(row.customer_name),
     customerPhone: String(row.customer_phone),
     fileName: String(row.file_name),
@@ -490,8 +518,14 @@ function mapOrderFileRow(row: Record<string, unknown>): OrderFileItem {
     pageRange: String(row.page_range || 'all'),
     colorMode: (row.color_mode as FileColorMode) || 'bw',
     colorPages: String(row.color_pages || ''),
+    sidesMode: (row.sides_mode as FileSidesMode) || 'double',
+    doubleSidedPages: String(row.double_sided_pages || ''),
     bwPageCount: Number(row.bw_page_count ?? 0),
     colorPageCount: Number(row.color_page_count ?? 0),
+    bwSingleCount: Number(row.bw_single_count ?? 0),
+    bwDoubleCount: Number(row.bw_double_count ?? 0),
+    colorSingleCount: Number(row.color_single_count ?? 0),
+    colorDoubleCount: Number(row.color_double_count ?? 0),
     sortOrder: Number(row.sort_order),
     fileDeletedAt: row.file_deleted_at
       ? new Date(row.file_deleted_at as string | Date).toISOString()
@@ -938,6 +972,7 @@ export const ordersDb = {
     try {
       await client.query('BEGIN');
       const { token, businessDate } = await allocateTokenInTx(client, input.shopId);
+      const invoiceId = formatFallbackInvoiceId(token, businessDate);
 
       // Claim uploaded files under this shop_id (prevents cross-shop file hijacking)
       const fileIds = input.files.map((f) => f.fileId);
@@ -955,17 +990,17 @@ export const ordersDb = {
 
       const res = await client.query(
         `INSERT INTO quickcopy.orders (
-           id, shop_id, token, business_date, customer_name, customer_phone,
+           id, shop_id, token, invoice_id, business_date, customer_name, customer_phone,
            file_id, file_name, file_size_bytes, file_source_label, mime_type,
            pages, color, sides, paper_size, binding, copies,
            instructions, needed_by, print_cost, binding_cost, total_cost,
            status
          )
          VALUES (
-           $1, $2, $3, $4::DATE, $5, $6,
-           $7, $8, $9, $10, $11,
-           $12, $13, $14, $15, $16, $17,
-           $18, $19, $20, $21, $22,
+           $1, $2, $3, $4, $5::DATE, $6, $7,
+           $8, $9, $10, $11, $12,
+           $13, $14, $15, $16, $17, $18,
+           $19, $20, $21, $22, $23,
            'pending'
          )
          RETURNING *`,
@@ -973,6 +1008,7 @@ export const ordersDb = {
           input.id,
           input.shopId,
           token,
+          invoiceId,
           businessDate,
           input.customerName,
           input.customerPhone,
@@ -1004,9 +1040,19 @@ export const ordersDb = {
           `INSERT INTO quickcopy.order_files (
              id, order_id, file_id, file_label, original_name,
              mime_type, size_bytes, pages, print_mode, page_range,
-             color_mode, color_pages, bw_page_count, color_page_count, sort_order
+             color_mode, color_pages, sides_mode, double_sided_pages,
+             bw_page_count, color_page_count,
+             bw_single_count, bw_double_count, color_single_count, color_double_count,
+             sort_order
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+           VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9, $10,
+             $11, $12, $13, $14,
+             $15, $16,
+             $17, $18, $19, $20,
+             $21
+           )
            RETURNING *`,
           [
             `of-${crypto.randomUUID()}`,
@@ -1021,8 +1067,14 @@ export const ordersDb = {
             f.pageRange,
             f.colorMode,
             f.colorPages,
+            f.sidesMode,
+            f.doubleSidedPages,
             f.bwPageCount,
             f.colorPageCount,
+            f.bwSingleCount,
+            f.bwDoubleCount,
+            f.colorSingleCount,
+            f.colorDoubleCount,
             idx,
           ]
         );
@@ -1688,6 +1740,10 @@ export function calculateAuthoritativeOrderCost(
     pages: number;
     bwPages?: number;
     colorPages?: number;
+    bwSinglePages?: number;
+    bwDoublePages?: number;
+    colorSinglePages?: number;
+    colorDoublePages?: number;
     color: PrintColor;
     sides: PrintSides;
     paperSize: PaperSize;
@@ -1701,7 +1757,23 @@ export function calculateAuthoritativeOrderCost(
   const colorRate = params.sides === 'single' ? rateCard.colorSingle : rateCard.colorDouble;
 
   let printCostPerCopy: number;
-  if (params.bwPages !== undefined || params.colorPages !== undefined) {
+  if (
+    params.bwSinglePages !== undefined ||
+    params.bwDoublePages !== undefined ||
+    params.colorSinglePages !== undefined ||
+    params.colorDoublePages !== undefined
+  ) {
+    const bwS = Math.max(0, params.bwSinglePages ?? 0);
+    const bwD = Math.max(0, params.bwDoublePages ?? 0);
+    const colorS = Math.max(0, params.colorSinglePages ?? 0);
+    const colorD = Math.max(0, params.colorDoublePages ?? 0);
+    printCostPerCopy =
+      (bwS * rateCard.bwSingle +
+        bwD * rateCard.bwDouble +
+        colorS * rateCard.colorSingle +
+        colorD * rateCard.colorDouble) *
+      multiplier;
+  } else if (params.bwPages !== undefined || params.colorPages !== undefined) {
     const bwCount = Math.max(0, params.bwPages ?? 0);
     const colorCount = Math.max(0, params.colorPages ?? 0);
     printCostPerCopy = (bwCount * bwRate + colorCount * colorRate) * multiplier;

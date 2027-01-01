@@ -129,6 +129,8 @@ export async function createOrderApi(
       pageRange?: string;
       colorMode?: 'bw' | 'color' | 'mixed';
       colorPages?: string;
+      sidesMode?: 'single' | 'double' | 'mixed';
+      doubleSidedPages?: string;
     }>;
     pages: number;
     color: PrintColor;

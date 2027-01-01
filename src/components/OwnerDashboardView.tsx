@@ -464,6 +464,19 @@ export function OwnerDashboardView({
                                             B&amp;W ({file.bwPageCount || file.pages}p)
                                           </span>
                                         )}
+                                        {file.sidesMode === 'mixed' && file.doubleSidedPages ? (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-warning-container text-on-warning-container">
+                                            Double: {file.doubleSidedPages} · Rest Single
+                                          </span>
+                                        ) : file.sidesMode === 'single' ? (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-light-surface-container text-light-on-surface-variant">
+                                            Single-Sided
+                                          </span>
+                                        ) : (
+                                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded-sm bg-light-surface-container text-light-on-surface-variant">
+                                            Double-Sided
+                                          </span>
+                                        )}
                                       </div>
                                     </div>
                                   );
@@ -478,6 +491,14 @@ export function OwnerDashboardView({
                                 )}
                               </div>
                               <p className="font-body text-body-md text-light-on-surface-variant mt-gutter-xs">
+                                {order.invoiceId ? (
+                                  <>
+                                    <span className="font-mono text-[11px] text-light-on-surface">
+                                      {order.invoiceId}
+                                    </span>
+                                    {' · '}
+                                  </>
+                                ) : null}
                                 {order.pages}p total · {order.color === 'bw' ? 'B&W' : 'Color'}{' '}
                                 {order.sides === 'double' ? 'Double-Sided' : 'Single-Sided'} ·{' '}
                                 {order.paperSize} · {order.copies}{' '}

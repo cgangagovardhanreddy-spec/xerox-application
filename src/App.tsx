@@ -378,6 +378,8 @@ export default function App() {
             pageRange: f.pageRange ?? 'all',
             colorMode: f.colorMode ?? orderData.color,
             colorPages: f.colorPages ?? '',
+            sidesMode: f.sidesMode ?? orderData.sides,
+            doubleSidedPages: f.doubleSidedPages ?? '',
           })),
         pages: orderData.pages,
         color: orderData.color,

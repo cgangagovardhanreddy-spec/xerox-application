@@ -23,6 +23,7 @@ export interface OwnerAccount {
 
 export type FilePrintMode = 'all' | 'custom';
 export type FileColorMode = 'bw' | 'color' | 'mixed';
+export type FileSidesMode = 'single' | 'double' | 'mixed';
 
 export interface OrderFileItem {
   id: string;
@@ -36,8 +37,14 @@ export interface OrderFileItem {
   pageRange?: string; // 'all' or '1-5, 8'
   colorMode?: FileColorMode;
   colorPages?: string; // '' or '1, 5-6'
+  sidesMode?: FileSidesMode;
+  doubleSidedPages?: string; // '' or '1-4, 7'
   bwPageCount?: number;
   colorPageCount?: number;
+  bwSingleCount?: number;
+  bwDoubleCount?: number;
+  colorSingleCount?: number;
+  colorDoubleCount?: number;
   sortOrder: number;
   fileDeletedAt?: string;
 }
@@ -45,6 +52,7 @@ export interface OrderFileItem {
 export interface PrintOrder {
   id: string;
   token: string;
+  invoiceId?: string;
   customerName: string;
   customerPhone: string;
   fileName: string;
